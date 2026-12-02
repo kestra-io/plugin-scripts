@@ -4,13 +4,25 @@ Run PowerShell scripts for Windows automation, Azure management, and cross-platf
 
 ## Common properties
 
-`containerImage` defaults to `mcr.microsoft.com/powershell`. `taskRunner` defaults to Docker and can be overridden for other execution environments.
+`containerImage` defaults to `mcr.microsoft.com/dotnet/sdk:10.0`, which ships `pwsh` and runs on amd64 and arm64. The first pull is larger than a PowerShell-only image; air-gapped environments must mirror it from MCR. An explicit image such as `ghcr.io/kestra-io/powershell:latest` keeps working. `taskRunner` defaults to Docker and can be overridden for other execution environments.
 
 ## Tasks
 
 `Script` runs inline PowerShell code defined in the `script` property — best for short, flow-specific logic. `Commands` runs PowerShell commands against script files; use it when your scripts live in [namespace files](https://kestra.io/docs/concepts/namespace-files) shared across flows, or are cloned from a Git repository with a preceding `Clone` task.
 
 Install PowerShell modules in `beforeCommands` with `Install-Module -Name <Module> -Force -AllowClobber`. For Azure automation, `Az` module is the standard; for Microsoft Graph, use `Microsoft.Graph`. Use a custom `containerImage` pre-built with your modules to avoid long install times on each execution.
+
+## Remoting
+
+The default image can run WSMan remoting (`Invoke-Command -ComputerName`, `New-PSSession`) once you add the client pieces in `beforeCommands`:
+
+```yaml
+beforeCommands:
+  - apt-get update && apt-get install -y openssh-client
+  - pwsh -NoProfile -Command "Install-Module -Name PSWSMan -Force -Scope AllUsers; Enable-PSWSMan -Force"
+```
+
+`PSWSMan` provides the WSMan client on Linux, and `openssh-client` is needed for SSH-based remoting (`-HostName`, `-SSHTransport`). Pass credentials through secrets and `env`, never inline. For repeated runs, bake these steps into a custom `containerImage` to avoid reinstalling them on every execution.
 
 ## Triggers
 
@@ -25,7 +37,7 @@ Required properties:
 Optional:
 - `interval`: time between polls, defaults to `PT60S`
 - `edge`: defaults to `true`, so the trigger fires only when the condition changes from not matching to matching. The previous result is kept in the namespace KV store under a key starting with `trigger-edge-`. Set to `false` to fire on every matching poll
-- `containerImage`: defaults to `ghcr.io/kestra-io/powershell:latest`
+- `containerImage`: defaults to `mcr.microsoft.com/dotnet/sdk:10.0`
 
 The trigger outputs are available as `{{ trigger.timestamp }}`, `{{ trigger.condition }}`, `{{ trigger.exitCode }}` and `{{ trigger.vars }}`. A failed run has no vars, so only an `exit N` condition can match a failure.
 

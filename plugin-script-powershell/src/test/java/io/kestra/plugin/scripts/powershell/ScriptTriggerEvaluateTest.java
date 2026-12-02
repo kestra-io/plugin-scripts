@@ -24,8 +24,6 @@ import static org.hamcrest.Matchers.notNullValue;
  */
 @KestraTest
 class ScriptTriggerEvaluateTest {
-    private static final String IMAGE = "ghcr.io/kestra-io/powershell:latest";
-
     @Inject
     private RunContextFactory runContextFactory;
 
@@ -35,7 +33,6 @@ class ScriptTriggerEvaluateTest {
             .type(ScriptTrigger.class.getName())
             .exitCondition(Property.ofValue("exit 1"))
             .edge(Property.ofValue(true))
-            .containerImage(Property.ofValue(IMAGE))
             .script(Property.ofValue(script))
             .build();
     }

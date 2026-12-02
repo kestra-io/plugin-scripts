@@ -27,7 +27,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 @NoArgsConstructor
 @Schema(
     title = "Execute PowerShell files and commands",
-    description = "Executes provided PowerShell commands in order using the default 'ghcr.io/kestra-io/powershell:latest' image unless overridden. Supports inputFiles and beforeCommands to stage scripts/modules; enable namespaceFiles if referencing files stored in the Namespace — best for running existing .ps1 files instead of inline scripts."
+    description = "Executes provided PowerShell commands in order using the default 'mcr.microsoft.com/dotnet/sdk:10.0' image unless overridden. Supports inputFiles and beforeCommands to stage scripts/modules; enable namespaceFiles if referencing files stored in the Namespace — best for running existing .ps1 files instead of inline scripts."
 )
 @Plugin(
     examples = {
@@ -47,19 +47,40 @@ import io.kestra.core.models.annotations.PluginProperty;
                     commands:
                       - ./main.ps1
                 """
+        ),
+        @Example(
+            full = true,
+            title = "Run commands against a remote host with WSMan remoting.",
+            code = """
+                id: powershell_wsman_remoting
+                namespace: company.team
+
+                tasks:
+                  - id: remote
+                    type: io.kestra.plugin.scripts.powershell.Commands
+                    beforeCommands:
+                      - apt-get update && apt-get install -y openssh-client
+                      - pwsh -NoProfile -Command "Install-Module -Name PSWSMan -Force -Scope AllUsers; Enable-PSWSMan -Force"
+                    inputFiles:
+                      remote.ps1: |
+                        $cred = [pscredential]::new('admin', (ConvertTo-SecureString $env:REMOTE_PASSWORD -AsPlainText -Force))
+                        Invoke-Command -ComputerName host.example.com -Authentication Negotiate -Credential $cred -ScriptBlock { Get-Date }
+                    env:
+                      REMOTE_PASSWORD: "{{ secret('REMOTE_PASSWORD') }}"
+                    commands:
+                      - ./remote.ps1
+                """
         )
     }
 )
 public class Commands extends AbstractExecScript implements RunnableTask<ScriptOutput> {
-    private static final String DEFAULT_IMAGE = "ghcr.io/kestra-io/powershell:latest";
-
     @Schema(
         title = "Container image for PowerShell runtime",
-        description = "Docker image used to run the commands; defaults to 'ghcr.io/kestra-io/powershell:latest'. Include required modules or install them in beforeCommands."
+        description = "Docker image used to run the commands; defaults to 'mcr.microsoft.com/dotnet/sdk:10.0'. Include required modules or install them in beforeCommands."
     )
     @Builder.Default
     @PluginProperty(group = "execution")
-    protected Property<String> containerImage = Property.ofValue(DEFAULT_IMAGE);
+    protected Property<String> containerImage = Property.ofValue(PowerShellDefaults.DEFAULT_IMAGE);
 
     @Schema(
         title = "Commands to execute",
@@ -80,7 +101,7 @@ public class Commands extends AbstractExecScript implements RunnableTask<ScriptO
     protected DockerOptions injectDefaults(RunContext runContext, DockerOptions original) throws IllegalVariableEvaluationException {
         var builder = original.toBuilder();
         if (original.getImage() == null) {
-            builder.image(runContext.render(this.getContainerImage()).as(String.class).orElse(DEFAULT_IMAGE));
+            builder.image(runContext.render(this.getContainerImage()).as(String.class).orElse(PowerShellDefaults.DEFAULT_IMAGE));
         }
         if (original.getEntryPoint() == null) {
             builder.entryPoint(Collections.emptyList());
