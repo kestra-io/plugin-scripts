@@ -32,7 +32,6 @@ class CommandsTriggerTest {
             .type(CommandsTrigger.class.getName())
             .exitCondition(Property.ofValue("exit 1"))
             .edge(Property.ofValue(true))
-            .containerImage(Property.ofValue("ghcr.io/kestra-io/powershell:latest"))
             .commands(Property.ofValue(List.of("exit 1")))
             .build();
 
@@ -55,7 +54,6 @@ class CommandsTriggerTest {
             .type(CommandsTrigger.class.getName())
             .exitCondition(Property.ofValue("toto"))
             .edge(Property.ofValue(true))
-            .containerImage(Property.ofValue("ghcr.io/kestra-io/powershell:latest"))
             .commands(Property.ofValue(List.of("echo '::{\"outputs\":{\"listing\":\"toto\"}}::'")))
             .build();
 
@@ -79,7 +77,6 @@ class CommandsTriggerTest {
             .type(CommandsTrigger.class.getName())
             .exitCondition(Property.ofValue("exit 1"))
             .edge(Property.ofValue(true))
-            .containerImage(Property.ofValue("ghcr.io/kestra-io/powershell:latest"))
             .commands(Property.ofValue(List.of("exit 1")))
             .build();
 
@@ -101,7 +98,6 @@ class CommandsTriggerTest {
             .type(CommandsTrigger.class.getName())
             .exitCondition(Property.ofValue("status=\\w+"))
             .edge(Property.ofValue(true))
-            .containerImage(Property.ofValue("ghcr.io/kestra-io/powershell:latest"))
             .commands(Property.ofValue(List.of("echo '::{\"outputs\":{\"status\":\"status=ready\"}}::'")))
             .build();
 

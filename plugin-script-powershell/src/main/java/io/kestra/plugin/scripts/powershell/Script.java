@@ -31,7 +31,7 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Run inline PowerShell script",
-    description = "Executes a multi-line PowerShell script in the default 'ghcr.io/kestra-io/powershell:latest' image unless overridden. Script is saved to a temp .ps1 and run with pwsh -NoProfile -NonInteractive; outputDir/outputFiles work as usual."
+    description = "Executes a multi-line PowerShell script in the default 'mcr.microsoft.com/dotnet/sdk:10.0' image unless overridden. Script is saved to a temp .ps1 and run with pwsh -NoProfile -NonInteractive; outputDir/outputFiles work as usual."
 )
 @Plugin(
     examples = {
@@ -68,15 +68,13 @@ import lombok.experimental.SuperBuilder;
     }
 )
 public class Script extends AbstractExecScript implements RunnableTask<ScriptOutput> {
-    private static final String DEFAULT_IMAGE = "ghcr.io/kestra-io/powershell:latest";
-
     @Schema(
         title = "Container image for PowerShell runtime",
-        description = "Docker image used to run the script; defaults to 'ghcr.io/kestra-io/powershell:latest'. Include required modules or install them in beforeCommands."
+        description = "Docker image used to run the script; defaults to 'mcr.microsoft.com/dotnet/sdk:10.0'. Include required modules or install them in beforeCommands."
     )
     @Builder.Default
     @PluginProperty(group = "execution")
-    protected Property<String> containerImage = Property.ofValue(DEFAULT_IMAGE);
+    protected Property<String> containerImage = Property.ofValue(PowerShellDefaults.DEFAULT_IMAGE);
 
     @Schema(
         title = "Inline PowerShell script",

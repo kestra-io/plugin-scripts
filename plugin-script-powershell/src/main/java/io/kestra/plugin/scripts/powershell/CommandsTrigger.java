@@ -47,7 +47,7 @@ import lombok.experimental.SuperBuilder;
 @Schema(
     title = "Trigger a flow when PowerShell commands match a condition",
     description = """
-        Polls by running PowerShell commands in a script container (default image ghcr.io/kestra-io/powershell:latest) and emits when exitCondition matches. \
+        Polls by running PowerShell commands in a script container (default image mcr.microsoft.com/dotnet/sdk:10.0) and emits when exitCondition matches. \
         Edge mode (the default) emits only on a transition from not matching to matching, remembering the previous result in the namespace KV store. \
         Polls every 60s by default. Accepts 'exit N' or a regex (fallback substring) matched against emitted vars; a failed run has no vars, so only 'exit N' can match a failure.
         """
@@ -67,7 +67,6 @@ import lombok.experimental.SuperBuilder;
                     interval: PT60S
                     exitCondition: "exit 1"
                     edge: true
-                    containerImage: ghcr.io/kestra-io/powershell:latest
                     commands:
                       - exit 1
 
@@ -82,19 +81,18 @@ import lombok.experimental.SuperBuilder;
 public class CommandsTrigger extends AbstractTrigger
     implements PollingTriggerInterface, TriggerOutput<CommandsTrigger.Output> {
 
-    private static final String DEFAULT_IMAGE = "ghcr.io/kestra-io/powershell:latest";
     private static final Pattern EXIT_CONDITION_PATTERN = Pattern.compile("^\\s*exit\\s+(\\d+)\\s*$", Pattern.CASE_INSENSITIVE);
 
     @Schema(
         title = "Docker image used to execute the commands",
         description = """
             Container image used by the underlying Commands task to run PowerShell commands.
-            Defaults to 'ghcr.io/kestra-io/powershell:latest'.
+            Defaults to 'mcr.microsoft.com/dotnet/sdk:10.0'.
             """
     )
     @Builder.Default
     @PluginProperty(group = "execution")
-    protected Property<String> containerImage = Property.ofValue(DEFAULT_IMAGE);
+    protected Property<String> containerImage = Property.ofValue(PowerShellDefaults.DEFAULT_IMAGE);
 
     @Schema(
         title = "PowerShell commands to execute",
