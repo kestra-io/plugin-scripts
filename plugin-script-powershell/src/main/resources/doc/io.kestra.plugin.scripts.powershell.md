@@ -4,7 +4,7 @@ Run PowerShell scripts for Windows automation, Azure management, and cross-platf
 
 ## Common properties
 
-`containerImage` defaults to `mcr.microsoft.com/dotnet/sdk:10.0`, which ships `pwsh` and runs on amd64 and arm64. The first pull is larger than a PowerShell-only image; air-gapped environments must mirror it from MCR. An explicit image such as `ghcr.io/kestra-io/powershell:latest` keeps working. `taskRunner` defaults to Docker and can be overridden for other execution environments.
+`containerImage` defaults to `mcr.microsoft.com/dotnet/sdk:10.0`, which ships `pwsh` and runs on amd64 and arm64. The first pull is larger than a PowerShell-only image; air-gapped environments must mirror it from MCR. Set `containerImage` to use your own image, for example `registry.example.com/team/powershell-custom:1.0`. `taskRunner` defaults to Docker and can be overridden for other execution environments.
 
 ## Tasks
 
@@ -18,11 +18,13 @@ The default image can run WSMan remoting (`Invoke-Command -ComputerName`, `New-P
 
 ```yaml
 beforeCommands:
-  - apt-get update && apt-get install -y openssh-client
-  - pwsh -NoProfile -Command "Install-Module -Name PSWSMan -Force -Scope AllUsers; Enable-PSWSMan -Force"
+  - Install-Module -Name PSWSMan -RequiredVersion 3.0.0 -Force -Scope AllUsers
+  - Enable-PSWSMan -Force
 ```
 
-`PSWSMan` provides the WSMan client on Linux, and `openssh-client` is needed for SSH-based remoting (`-HostName`, `-SSHTransport`). Pass credentials through secrets and `env`, never inline. For repeated runs, bake these steps into a custom `containerImage` to avoid reinstalling them on every execution.
+`beforeCommands` already run inside `pwsh`, so write PowerShell directly without wrapping it in `pwsh -Command`.
+
+`PSWSMan` provides the WSMan client on Linux. SSH-based remoting (`-HostName`, `-SSHTransport`) additionally needs `openssh-client`, which is not preinstalled. Pass credentials through secrets and `env`, never inline. For repeated runs, bake these steps into a custom `containerImage` to avoid reinstalling them on every execution.
 
 ## Triggers
 

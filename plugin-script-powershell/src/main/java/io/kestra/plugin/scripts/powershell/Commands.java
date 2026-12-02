@@ -27,7 +27,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 @NoArgsConstructor
 @Schema(
     title = "Execute PowerShell files and commands",
-    description = "Executes provided PowerShell commands in order using the default 'mcr.microsoft.com/dotnet/sdk:10.0' image unless overridden. Supports inputFiles and beforeCommands to stage scripts/modules; enable namespaceFiles if referencing files stored in the Namespace — best for running existing .ps1 files instead of inline scripts."
+    description = "Executes provided PowerShell commands in order using the default 'mcr.microsoft.com/dotnet/sdk:10.0' image unless overridden. Supports inputFiles and beforeCommands to stage scripts/modules; enable namespaceFiles if referencing files stored in the Namespace. Best for running existing .ps1 files instead of inline scripts."
 )
 @Plugin(
     examples = {
@@ -59,8 +59,8 @@ import io.kestra.core.models.annotations.PluginProperty;
                   - id: remote
                     type: io.kestra.plugin.scripts.powershell.Commands
                     beforeCommands:
-                      - apt-get update && apt-get install -y openssh-client
-                      - pwsh -NoProfile -Command "Install-Module -Name PSWSMan -Force -Scope AllUsers; Enable-PSWSMan -Force"
+                      - Install-Module -Name PSWSMan -RequiredVersion 3.0.0 -Force -Scope AllUsers
+                      - Enable-PSWSMan -Force
                     inputFiles:
                       remote.ps1: |
                         $cred = [pscredential]::new('admin', (ConvertTo-SecureString $env:REMOTE_PASSWORD -AsPlainText -Force))
