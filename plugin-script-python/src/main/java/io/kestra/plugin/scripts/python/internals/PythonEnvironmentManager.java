@@ -60,6 +60,14 @@ public class PythonEnvironmentManager {
 
     public ResolvedPythonEnvironment setup(final Property<String> containerImage, final TaskRunner<?> taskRunner, final RunnerType runnerType)
         throws IllegalVariableEvaluationException, IOException {
+        return setup(containerImage, taskRunner, runnerType, true);
+    }
+
+    /**
+     * @param resolveInterpreter whether to resolve the interpreter; when {@code false}, the returned interpreter is {@code null}.
+     */
+    public ResolvedPythonEnvironment setup(final Property<String> containerImage, final TaskRunner<?> taskRunner, final RunnerType runnerType,
+        final boolean resolveInterpreter) throws IllegalVariableEvaluationException, IOException {
         List<String> requirements = new ArrayList<>(runContext.render(plugin.getDependencies()).asList(String.class));
 
         final Path localCacheDir = getLocalCacheDir();
@@ -103,6 +111,10 @@ public class PythonEnvironmentManager {
                 resolvedPythonPackages = resolver.getPythonLibs(targetPythonVersion, hash, requirements);
             }
             runContext.logger().debug("Installed dependencies: {}", resolvedPythonPackages.packagesToString());
+        }
+
+        if (!resolveInterpreter) {
+            return new ResolvedPythonEnvironment(cached, resolvedPythonPackages, null);
         }
 
         String pythonInterpreter = "python";
@@ -204,7 +216,7 @@ public class PythonEnvironmentManager {
      *
      * @param cached whether the python packages was resolved from cache.
      * @param packages the python packages
-     * @param interpreter the python interpreter.
+     * @param interpreter the python interpreter, {@code null} when setup was asked not to resolve one.
      */
     public record ResolvedPythonEnvironment(
         boolean cached,
