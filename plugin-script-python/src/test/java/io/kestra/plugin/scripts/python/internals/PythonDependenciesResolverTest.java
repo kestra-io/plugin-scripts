@@ -126,8 +126,8 @@ class PythonDependenciesResolverTest {
             false
         ) {
             @Override
-            protected String detectInstalledUvVersion(String uvCmd) {
-                return null;
+            protected boolean isUvInstalled(String uvCmd) {
+                return false;
             }
         };
 
@@ -167,8 +167,8 @@ class PythonDependenciesResolverTest {
             false
         ) {
             @Override
-            protected String detectInstalledUvVersion(String uvCmd) {
-                return null;
+            protected boolean isUvInstalled(String uvCmd) {
+                return false;
             }
         };
 
@@ -298,8 +298,8 @@ class PythonDependenciesResolverTest {
         }
 
         @Override
-        protected String detectInstalledUvVersion(String uvCmd) {
-            return null;
+        protected boolean isUvInstalled(String uvCmd) {
+            return false;
         }
 
         @Override

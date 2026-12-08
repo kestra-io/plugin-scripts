@@ -82,8 +82,8 @@ public enum PackageManagerType {
         @Override
         public boolean isAvailable(PythonDependenciesResolver resolver) {
             try {
-                String version = resolver.getUvVersion(resolver.getUvCmd());
-                return version != null;
+                resolver.getUvCmd();
+                return true;
             } catch (UvSecurityException e) {
                 // Fail closed: an integrity check failure or an explicit auto-install opt-out must
                 // hard-fail the task, never be silently downgraded to a PIP fallback.
@@ -112,6 +112,15 @@ public enum PackageManagerType {
             String[] candidates = normalized == null
                 ? new String[] { "python3", "python" }
                 : new String[] { "python" + normalized, "python" + major, "python3", "python" };
+
+            // Version managers such as pyenv put a shim on PATH for every installed version, so a versioned name found there may still fail to run.
+            if (normalized == null) {
+                for (String candidate : candidates) {
+                    if (PythonDependenciesResolver.findExecutableOnPath(candidate).isPresent()) {
+                        return candidate;
+                    }
+                }
+            }
 
             for (String candidate : candidates) {
                 try {
