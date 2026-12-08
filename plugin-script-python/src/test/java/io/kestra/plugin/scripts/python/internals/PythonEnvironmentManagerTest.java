@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedConstruction;
 
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
@@ -20,6 +21,8 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
+import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @KestraTest
 class PythonEnvironmentManagerTest {
@@ -46,6 +49,22 @@ class PythonEnvironmentManagerTest {
 
         Process process = new ProcessBuilder(environment.interpreter(), "--version").start();
         assertThat(process.waitFor(), is(0));
+    }
+
+    @Test
+    void shouldNotProbeTheLocalPythonForProcessRunnerWithoutDependenciesOrPythonVersion() throws Exception {
+        Script task = Script.builder()
+            .id("python-env-manager-test-" + UUID.randomUUID())
+            .type(Script.class.getName())
+            .script(Property.ofValue("print('hello')"))
+            .build();
+        RunContext runContext = mockRunContext(runContextFactory, task, Map.of());
+
+        try (MockedConstruction<PythonDependenciesResolver> resolvers = mockConstruction(PythonDependenciesResolver.class)) {
+            new PythonEnvironmentManager(runContext, task).setup(task.getContainerImage(), null, RunnerType.PROCESS);
+
+            verifyNoInteractions(resolvers.constructed().getFirst());
+        }
     }
 
     @Test

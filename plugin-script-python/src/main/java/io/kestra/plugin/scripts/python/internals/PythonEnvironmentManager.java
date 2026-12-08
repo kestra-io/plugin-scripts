@@ -74,15 +74,18 @@ public class PythonEnvironmentManager {
             uvAutoInstallEnabled
         );
 
-        final String targetPythonVersion = getTargetPythonVersion(containerImage, taskRunner, runnerType)
-            .or(resolver::findLocalPythonVersion)
-            .orElseGet(this::logAndGetPythonDefaultVersion);
-
-        final String hash = resolver.getRequirementsHashKey(targetPythonVersion, requirements);
+        // Probing the local Python spawns several processes, so only do it when the version is used.
+        final boolean needsTargetPythonVersion = pythonVersion != null || !requirements.isEmpty();
+        final String targetPythonVersion = needsTargetPythonVersion
+            ? getTargetPythonVersion(containerImage, taskRunner, runnerType)
+                .or(resolver::findLocalPythonVersion)
+                .orElseGet(this::logAndGetPythonDefaultVersion)
+            : null;
 
         boolean cached = false;
         ResolvedPythonPackages resolvedPythonPackages = null;
         if (!requirements.isEmpty()) {
+            final String hash = resolver.getRequirementsHashKey(targetPythonVersion, requirements);
             final long metricCacheDownloadStart = System.currentTimeMillis();
 
             Optional<InputStream> cacheFile = isDependencyCacheEnabled ? runContext.storage().getCacheFile(getCacheKey(), hash) : Optional.empty();
@@ -113,9 +116,9 @@ public class PythonEnvironmentManager {
             // probing for an already-installed local interpreter when there is truly nothing else to go
             // on (no explicit version and no dependencies), to avoid forcing a managed-Python download
             // just to run a dependency-free script.
-            pythonInterpreter = (pythonVersion != null || !requirements.isEmpty())
+            pythonInterpreter = needsTargetPythonVersion
                 ? resolver.getPythonPath(targetPythonVersion)
-                : PackageManagerType.PIP.getPythonPath(resolver, targetPythonVersion);
+                : PackageManagerType.PIP.getPythonPath(resolver, null);
         }
 
         return new ResolvedPythonEnvironment(cached, resolvedPythonPackages, pythonInterpreter);
