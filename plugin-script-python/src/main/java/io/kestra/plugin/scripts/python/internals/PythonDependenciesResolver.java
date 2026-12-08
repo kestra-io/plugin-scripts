@@ -6,6 +6,7 @@ import java.net.URI;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
@@ -56,6 +57,32 @@ public class PythonDependenciesResolver {
 
     private static Optional<String> firstNonBlank(final String value) {
         return Optional.ofNullable(value).filter(candidate -> !candidate.isBlank());
+    }
+
+    /**
+     * Finds an executable file on the worker's {@code PATH} without starting it, which would cost a process per task.
+     */
+    static Optional<Path> findExecutableOnPath(final String command) {
+        if (PATH_ENV == null) {
+            return Optional.empty();
+        }
+
+        List<String> names = File.separatorChar == '\\' ? List.of(command, command + ".exe") : List.of(command);
+        for (String dir : PATH_ENV.split(File.pathSeparator)) {
+            if (dir.isBlank()) {
+                continue;
+            }
+            for (String name : names) {
+                try {
+                    Path candidate = Path.of(dir, name);
+                    if (Files.isRegularFile(candidate) && Files.isExecutable(candidate)) {
+                        return Optional.of(candidate);
+                    }
+                } catch (InvalidPathException | SecurityException ignored) {
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     /**
@@ -370,8 +397,8 @@ public class PythonDependenciesResolver {
         }
 
         logger.debug("Finding uv command");
-        String version = detectInstalledUvVersion(uvCmd);
-        if (version == null) {
+        boolean installed = isUvInstalled(uvCmd);
+        if (!installed) {
             if (!uvAutoInstallEnabled) {
                 throw new UvSecurityException(
                     "'uv' command could not be found and automatic installation is disabled. " +
@@ -413,7 +440,7 @@ public class PythonDependenciesResolver {
                 }
                 );
                 this.uvCmd = workingDir.resolve(Path.of("uv")).toString();
-                version = getUvVersion(uvCmd);
+                installed = getUvVersion(uvCmd) != null;
             } catch (IOException | InterruptedException e) {
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
@@ -429,8 +456,8 @@ public class PythonDependenciesResolver {
             }
         }
 
-        if (version != null) {
-            logger.debug("Use uv: {}", version);
+        if (installed) {
+            logger.debug("Use uv: {}", uvCmd);
             return this.uvCmd;
         } else {
             throw new KestraRuntimeException(
@@ -446,17 +473,29 @@ public class PythonDependenciesResolver {
     }
 
     /**
-     * Detects the version of an already available 'uv' command, if any. Extracted so tests can force
-     * a "not found" state deterministically, regardless of whether 'uv' happens to be installed on the host.
+     * Whether an already available 'uv' command exists, looked up on disk first so that only a missing 'uv' costs a
+     * process. Extracted so tests can force a "not found" state deterministically, regardless of whether 'uv' happens
+     * to be installed on the host.
      */
-    protected String detectInstalledUvVersion(String uvCmd) {
+    protected boolean isUvInstalled(String uvCmd) {
         try {
-            return getUvVersion(uvCmd);
+            Path path = Path.of(uvCmd);
+            boolean found = path.getParent() == null
+                ? findExecutableOnPath(uvCmd).isPresent()
+                : Files.isRegularFile(path) && Files.isExecutable(path);
+            if (found) {
+                return true;
+            }
+        } catch (InvalidPathException | SecurityException ignored) {
+        }
+
+        try {
+            return getUvVersion(uvCmd) != null;
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            return null;
+            return false;
         }
     }
 
