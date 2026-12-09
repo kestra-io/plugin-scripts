@@ -68,4 +68,33 @@ class ScriptTest {
         receive.blockLast();
         assertThat(List.copyOf(logs).stream().filter(logEntry -> logEntry.getMessage() != null && logEntry.getMessage().contains("World!")).count(), is(1L));
     }
+
+    @Test
+    void shouldRenderScriptOnlyOnce() throws Exception {
+        var logs = new CopyOnWriteArrayList<LogEntry>();
+        var receive = TestsUtils.receive(logQueue, l -> logs.add(l.getLeft()));
+
+        var jbangScript = Script.builder()
+            .id("jbang-script-" + UUID.randomUUID())
+            .type(Script.class.getName())
+            .script(
+                Property.ofValue(
+                    """
+                        class payload {
+                            public static void main(String[] args) {
+                                System.out.println("payload={{ inputs.payload }}");
+                            }
+                        }"""
+                )
+            )
+            .build();
+
+        var runContext = TestsUtils.mockRunContext(runContextFactory, jbangScript, ImmutableMap.of("payload", "{{ 1 + 1 }}"));
+        var run = jbangScript.run(runContext);
+
+        assertThat(run.getExitCode(), is(0));
+        TestsUtils.awaitLog(logs, log -> log.getMessage() != null && log.getMessage().contains("payload="));
+        receive.blockLast();
+        assertThat(List.copyOf(logs).stream().anyMatch(logEntry -> logEntry.getMessage() != null && logEntry.getMessage().contains("payload={{ 1 + 1 }}")), is(true));
+    }
 }

@@ -1,7 +1,6 @@
 package io.kestra.plugin.scripts.jbang;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -158,7 +157,7 @@ public class Script extends AbstractExecScript implements RunnableTask<ScriptOut
         Path relativeScriptPath = runContext.workingDir().path().relativize(runContext.workingDir().createTempFile(runContext.render(extension).as(String.class).orElseThrow()));
         inputFiles.put(
             relativeScriptPath.toString(),
-            commands.render(runContext, runContext.render(this.script).as(String.class).orElse(null), new ArrayList<>())
+            commands.render(runContext, this.script)
         );
         commands = commands.withInputFiles(inputFiles);
 
