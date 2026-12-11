@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -255,6 +256,64 @@ class PythonDependenciesResolverTest {
 
         assertThat(thrown.get(), is(nullValue()));
         assertThat(status.get().stdOuts(), contains("started"));
+    }
+
+    @Test
+    void shouldPassUvProxyAndTlsSettingsThroughTheClearedEnvironment() {
+        Map<String, String> env = new HashMap<>();
+        env.put("HOME", "/root");
+
+        PythonDependenciesResolver.applyUvPassthroughEnvironment(
+            env,
+            Map.of(
+                "UV_NATIVE_TLS", "true",
+                "SSL_CERT_FILE", "/etc/ssl/certs/proxy-ca.pem",
+                "HTTPS_PROXY", "http://proxy:3128",
+                "no_proxy", "localhost,127.0.0.1",
+                "UNRELATED_SECRET", "must-not-leak"
+            )
+        );
+
+        assertThat(env.get("UV_NATIVE_TLS"), is("true"));
+        assertThat(env.get("SSL_CERT_FILE"), is("/etc/ssl/certs/proxy-ca.pem"));
+        assertThat(env.get("HTTPS_PROXY"), is("http://proxy:3128"));
+        assertThat(env.get("no_proxy"), is("localhost,127.0.0.1"));
+        assertThat(env.containsKey("UNRELATED_SECRET"), is(false));
+        assertThat(env.get("HOME"), is("/root"));
+    }
+
+    @Test
+    void shouldIgnoreBlankPassthroughValues() {
+        Map<String, String> env = new HashMap<>();
+
+        PythonDependenciesResolver.applyUvPassthroughEnvironment(
+            env,
+            Map.of("UV_NATIVE_TLS", "  ", "HTTPS_PROXY", "http://proxy:3128")
+        );
+
+        assertThat(env.containsKey("UV_NATIVE_TLS"), is(false));
+        assertThat(env.get("HTTPS_PROXY"), is("http://proxy:3128"));
+    }
+
+    @Test
+    @Timeout(60)
+    void shouldReportUvStderrWhenTheCommandFails() throws Exception {
+        var resolver = buildResolver();
+
+        var status = resolver.execCommandAndGetStdOut(
+            List.of("sh", "-c", "echo 'error sending request' >&2; echo 'Caused by: invalid peer certificate: UnknownIssuer' >&2; exit 1")
+        );
+
+        assertThat(status.isSuccess(), is(false));
+        assertThat(status.stdErrLines(), hasSize(2));
+        assertThat(status.failureDetail(), containsString("invalid peer certificate: UnknownIssuer"));
+    }
+
+    @Test
+    void shouldNotReportStderrForASuccessfulCommand() {
+        var status = new PythonDependenciesResolver.ExecExitStatus(0, List.of(), List.of("warning: something"));
+
+        assertThat(status.failureDetail(), is(""));
     }
 
     private PythonDependenciesResolver buildResolver() throws Exception {

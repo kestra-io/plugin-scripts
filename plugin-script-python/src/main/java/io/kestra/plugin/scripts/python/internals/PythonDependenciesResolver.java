@@ -39,6 +39,47 @@ public class PythonDependenciesResolver {
     private static final String WORKING_DIR_ADDITIONAL_PYTHON_LIB = ".kestra_additional_python_lib";
 
     /**
+     * Worker environment variables that uv needs to reach the network.
+     * <p>
+     * Every uv invocation runs with a cleared environment, so a proxy or a custom CA configured on
+     * the worker would otherwise never reach uv: {@code uv python install} would fail behind a
+     * TLS-inspecting proxy with {@code invalid peer certificate: UnknownIssuer}, and an explicit
+     * proxy would be ignored. Only these variables are passed through, which keeps the isolation
+     * of {@code env.clear()} for everything else.
+     */
+    static final List<String> UV_ENV_PASSTHROUGH = List.of(
+        "UV_NATIVE_TLS",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy"
+    );
+
+    /**
+     * Copies the uv network and TLS settings of the worker into an environment that was cleared for uv.
+     *
+     * @param env the environment of the command to run, after {@code env.clear()}.
+     * @param source the worker environment, {@code System.getenv()} in production.
+     */
+    static void applyUvPassthroughEnvironment(final Map<String, String> env, final Map<String, String> source) {
+        for (String name : UV_ENV_PASSTHROUGH) {
+            firstNonBlank(source.get(name)).ifPresent(value -> env.put(name, value));
+        }
+    }
+
+    static void applyUvPassthroughEnvironment(final Map<String, String> env) {
+        applyUvPassthroughEnvironment(env, System.getenv());
+    }
+
+    /**
      * Resolves the user home directory in an OS-independent way.
      * <p>
      * Windows does not define {@code HOME} — it uses {@code USERPROFILE} — so reading {@code HOME}
@@ -364,19 +405,20 @@ public class PythonDependenciesResolver {
         Process process = builder.start();
 
         List<String> outs = new ArrayList<>();
+        List<String> errs = new ArrayList<>();
         // A blocking read on a process pipe pins a virtual thread's carrier for the whole install
         Thread stdoutLogger = Thread.ofPlatform().daemon().name("python-dep-resolver-log-out")
             .start(() -> logStream(process.getInputStream(), false, outs::add));
 
         Thread stderrLogger = Thread.ofPlatform().daemon().name("python-dep-resolver-log-err")
-            .start(() -> logStream(process.getErrorStream(), true));
+            .start(() -> logStream(process.getErrorStream(), true, errs::add));
 
         int exitCode = process.waitFor();
 
         stdoutLogger.join();
         stderrLogger.join();
 
-        return new ExecExitStatus(exitCode, outs);
+        return new ExecExitStatus(exitCode, outs, errs);
     }
 
     protected String getUvCmd() {
@@ -436,6 +478,7 @@ public class PythonDependenciesResolver {
                     env.put("PATH", PATH_ENV);
                     env.put("UV_INSTALL_DIR", workingDir.path().toString());
                     env.put("UV_NO_MODIFY_PATH", "true");
+                    applyUvPassthroughEnvironment(env);
                     return builder;
                 }
                 );
@@ -581,7 +624,7 @@ public class PythonDependenciesResolver {
         logger.debug("Verified 'uv' installer checksum for version '{}': expected='{}', actual='{}'", uvInstallerVersion, uvInstallerSha256, actualSha256);
     }
 
-    protected boolean installPython(String version) {
+    protected ExecExitStatus installPython(String version) {
         logger.debug("Installing Python '{}' environment", version);
 
         // Only use managed Python installations; never use system Python installations
@@ -604,6 +647,7 @@ public class PythonDependenciesResolver {
                 env.put("PATH", PATH_ENV);
                 env.put("UV_PYTHON_INSTALL_DIR", localCacheDir.resolve("python").toString());
                 env.put("UV_CACHE_DIR", localCacheDir.resolve("uv").toString());
+                applyUvPassthroughEnvironment(env);
 
                 return builder;
             });
@@ -613,7 +657,7 @@ public class PythonDependenciesResolver {
             }
             throw new KestraRuntimeException("Failed to wait for 'uv python install' command. Error " + e.getMessage());
         }
-        return exec.isSuccess();
+        return exec;
     }
 
     protected Optional<String> findPython(final String version) {
@@ -644,6 +688,7 @@ public class PythonDependenciesResolver {
                     env.put("UV_PYTHON_PREFERENCE", "only-managed");
                 }
                 env.put("UV_CACHE_DIR", getUvCacheDir());
+                applyUvPassthroughEnvironment(env);
 
                 return builder;
             });
@@ -691,9 +736,21 @@ public class PythonDependenciesResolver {
         }
     }
 
-    record ExecExitStatus(int exitCode, List<String> stdOuts) {
+    record ExecExitStatus(int exitCode, List<String> stdOuts, List<String> stdErrLines) {
         public boolean isSuccess() {
             return exitCode == 0;
+        }
+
+        /**
+         * @return the last line uv wrote on stderr, prefixed with {@code ": "}, or an empty string when
+         *         the command succeeded or wrote nothing. uv reports the cause of a failed download
+         *         there, for example {@code Caused by: invalid peer certificate: UnknownIssuer}.
+         */
+        String failureDetail() {
+            if (isSuccess() || stdErrLines.isEmpty()) {
+                return "";
+            }
+            return ": " + stdErrLines.getLast();
         }
     }
 }

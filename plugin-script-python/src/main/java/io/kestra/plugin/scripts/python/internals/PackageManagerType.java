@@ -16,10 +16,15 @@ public enum PackageManagerType {
         public String getPythonPath(PythonDependenciesResolver resolver, String version) {
             Optional<String> pythonPath = resolver.findPython(version);
             if (pythonPath.isEmpty()) {
-                resolver.installPython(version);
+                PythonDependenciesResolver.ExecExitStatus install = resolver.installPython(version);
                 pythonPath = resolver.findPython(version);
+                return pythonPath.orElseThrow(
+                    () -> new KestraRuntimeException(
+                        "Could not find or install Python '" + version + "' path" + install.failureDetail()
+                    )
+                );
             }
-            return pythonPath.orElseThrow(() -> new KestraRuntimeException("Could not find or install Python '" + version + "' path"));
+            return pythonPath.get();
         }
 
         @Override
