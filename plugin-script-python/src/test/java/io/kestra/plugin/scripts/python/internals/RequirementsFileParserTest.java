@@ -98,15 +98,25 @@ class RequirementsFileParserTest {
         assertThat(RequirementsFileParser.parse("six\t>=1.0\n"), contains("six\t>=1.0"));
     }
 
-    @Test
-    void shouldNotLeakCredentialsInTheErrorMessage() {
-        var e = assertThrows(IllegalArgumentException.class, () -> RequirementsFileParser.parse("--extra-index-url=https://user:s3cr3t@host.example.com/simple\n"));
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "-ihttps://user:s3cr3t@host.example.com/simple",
+        "--extra-index-url=https://user:s3cr3t@host.example.com/simple",
+        "--extra-index-url https://user:s3cr3t@host.example.com/simple"
+    })
+    void shouldNotLeakCredentialsInTheErrorMessage(String line) {
+        var e = assertThrows(IllegalArgumentException.class, () -> RequirementsFileParser.parse(line + "\n"));
 
-        assertThat(e.getMessage(), containsString("'--extra-index-url'"));
         assertThat(e.getMessage(), not(containsString("s3cr3t")));
         assertThat(e.getMessage(), not(containsString("host.example.com")));
+    }
 
-        var spaced = assertThrows(IllegalArgumentException.class, () -> RequirementsFileParser.parse("--extra-index-url https://user:s3cr3t@host.example.com/simple\n"));
-        assertThat(spaced.getMessage(), not(containsString("s3cr3t")));
+    @Test
+    void shouldReportOnlyTheOptionName() {
+        var attached = assertThrows(IllegalArgumentException.class, () -> RequirementsFileParser.parse("-ihttps://user:s3cr3t@host.example.com/simple\n"));
+        assertThat(attached.getMessage(), containsString("'-i'"));
+
+        var long_ = assertThrows(IllegalArgumentException.class, () -> RequirementsFileParser.parse("--extra-index-url=https://host.example.com\n"));
+        assertThat(long_.getMessage(), containsString("'--extra-index-url'"));
     }
 }

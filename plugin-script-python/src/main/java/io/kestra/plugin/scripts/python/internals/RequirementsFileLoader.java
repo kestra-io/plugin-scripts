@@ -77,10 +77,11 @@ public class RequirementsFileLoader {
 
         if (Files.isRegularFile(local)) {
             // Re-check after resolving symlinks, a link inside the working dir must not leak a file from outside.
-            if (!local.toRealPath().startsWith(workingDir.toRealPath())) {
+            var realPath = local.toRealPath();
+            if (!realPath.startsWith(workingDir.toRealPath())) {
                 throw new IllegalArgumentException("`requirementsFile` '" + reference + "' points outside the task working directory.");
             }
-            try (var is = Files.newInputStream(local.toRealPath())) {
+            try (var is = Files.newInputStream(realPath)) {
                 return decode(is, reference);
             }
         }

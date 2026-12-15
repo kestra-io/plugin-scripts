@@ -8,6 +8,7 @@ public final class RequirementsFileParser {
 
     private static final Pattern INLINE_COMMENT = Pattern.compile("(^|\\s)#.*$");
     private static final Pattern LINE_BREAK = Pattern.compile("\\r?\\n");
+    private static final Pattern OPTION_NAME = Pattern.compile("^(--[A-Za-z0-9-]+|-[A-Za-z0-9])");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     // pip splits lines with Python's splitlines(), which breaks on more characters than '\n': none may reach it.
     private static final Pattern FORBIDDEN_CHARACTER = Pattern.compile("[\\p{Cc}\\u2028\\u2029&&[^\\t]]");
@@ -60,7 +61,8 @@ public final class RequirementsFileParser {
         for (var token : WHITESPACE.split(line)) {
             if (token.startsWith("-")) {
                 // Only the option name: the value may hold credentials (e.g. an index URL with a token).
-                var name = token.contains("=") ? token.substring(0, token.indexOf('=')) : token;
+                var matcher = OPTION_NAME.matcher(token);
+                var name = matcher.find() ? matcher.group() : "-";
                 throw new IllegalArgumentException(
                     "Unsupported directive '" + name + "' at line " + lineNumber
                         + " of the requirements file. Options starting with '-' are not supported in `requirementsFile`; only package specifiers are."
