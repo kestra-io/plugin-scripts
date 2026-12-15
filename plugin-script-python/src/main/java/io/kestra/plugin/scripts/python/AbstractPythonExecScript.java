@@ -33,6 +33,8 @@ public abstract class AbstractPythonExecScript extends AbstractExecScript implem
 
     protected Property<List<String>> dependencies;
 
+    protected Property<String> requirementsFile;
+
     protected Property<String> pythonVersion;
 
     @Builder.Default

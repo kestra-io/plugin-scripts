@@ -356,6 +356,25 @@ import lombok.experimental.SuperBuilder;
                       Kestra.counter("customers", orders_by_customer.height)
                       Kestra.outputs({"columns": orders_by_customer.columns})
                 """
+        ),
+        @Example(
+            full = true,
+            title = """
+                Install the dependencies listed in a `requirements.txt` namespace file. The file content is part of the dependency cache key, so editing it refreshes the cache.
+                """,
+            code = """
+                id: python_requirements_file
+                namespace: company.team
+
+                tasks:
+                  - id: python
+                    type: io.kestra.plugin.scripts.python.Commands
+                    namespaceFiles:
+                      enabled: true
+                    requirementsFile: requirements.txt
+                    commands:
+                      - python main.py
+                """
         )
     },
     metrics = {

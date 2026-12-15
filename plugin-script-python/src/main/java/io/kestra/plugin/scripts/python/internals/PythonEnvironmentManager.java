@@ -69,6 +69,10 @@ public class PythonEnvironmentManager {
     public ResolvedPythonEnvironment setup(final Property<String> containerImage, final TaskRunner<?> taskRunner, final RunnerType runnerType,
         final boolean resolveInterpreter) throws IllegalVariableEvaluationException, IOException {
         List<String> requirements = new ArrayList<>(runContext.render(plugin.getDependencies()).asList(String.class));
+        final var requirementsFile = runContext.render(plugin.getRequirementsFile()).as(String.class).orElse(null);
+        if (requirementsFile != null) {
+            requirements.addAll(RequirementsFileParser.parse(new RequirementsFileLoader(runContext).load(requirementsFile)));
+        }
 
         final Path localCacheDir = getLocalCacheDir();
 

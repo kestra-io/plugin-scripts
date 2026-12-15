@@ -1,5 +1,6 @@
 package io.kestra.plugin.scripts.python.internals;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -18,9 +19,12 @@ import jakarta.inject.Inject;
 
 import static io.kestra.core.utils.TestsUtils.mockRunContext;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -96,5 +100,55 @@ class PythonEnvironmentManagerTest {
 
         Process process = new ProcessBuilder(environment.interpreter(), "--version").start();
         assertThat(process.waitFor(), is(0));
+    }
+
+    private PythonEnvironmentManager.ResolvedPythonEnvironment setupWithRequirementsFile(String fileContent, List<String> dependencies) throws Exception {
+        var builder = Script.builder()
+            .id("python-env-manager-test-" + UUID.randomUUID())
+            .type(Script.class.getName())
+            .script(Property.ofValue("print('hello')"))
+            .packageManager(Property.ofValue(PackageManagerType.UV))
+            .pythonVersion(Property.ofValue("3.13"))
+            .requirementsFile(Property.ofValue("requirements.txt"));
+        if (dependencies != null) {
+            builder.dependencies(Property.ofValue(dependencies));
+        }
+        var task = builder.build();
+        var runContext = mockRunContext(runContextFactory, task, Map.of());
+        runContext.workingDir().createFile("requirements.txt", fileContent.getBytes(StandardCharsets.UTF_8));
+
+        return new PythonEnvironmentManager(runContext, task).setup(task.getContainerImage(), null, RunnerType.PROCESS);
+    }
+
+    @Test
+    void shouldInstallFromARequirementsFileOnly() throws Exception {
+        var environment = setupWithRequirementsFile("# deps\nsix\n", null);
+
+        assertThat(environment.packages().packagesToString(), containsString("six"));
+    }
+
+    @Test
+    void shouldMergeTheRequirementsFileWithDependencies() throws Exception {
+        var environment = setupWithRequirementsFile("six\n", List.of("idna"));
+
+        assertThat(environment.packages().packagesToString(), allOf(containsString("six"), containsString("idna")));
+    }
+
+    @Test
+    void shouldKeepTheCacheKeyStableUntilTheFileContentChanges() throws Exception {
+        var first = setupWithRequirementsFile("six\n", null).packages().hash();
+        var same = setupWithRequirementsFile("six\n", null).packages().hash();
+        var changed = setupWithRequirementsFile("six\nidna\n", null).packages().hash();
+
+        assertThat(same, is(first));
+        assertThat(changed, is(not(first)));
+    }
+
+    @Test
+    void shouldFailOnUnsupportedDirective() {
+        var e = assertThrows(IllegalArgumentException.class, () -> setupWithRequirementsFile("six\n-r other.txt\n", null));
+
+        assertThat(e.getMessage(), containsString("line 2"));
+        assertThat(e.getMessage(), containsString("-r"));
     }
 }

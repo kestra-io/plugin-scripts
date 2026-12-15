@@ -26,6 +26,25 @@ public interface PythonBasedPlugin extends Plugin {
     Property<List<String>> getDependencies();
 
     @Schema(
+        title = "Path or URI of a requirements file listing the Python dependencies",
+        description = """
+            Reads package specifiers from a `requirements.txt`-style file and installs them through the same install and cache path as `dependencies`. \
+            Accepted values: a `kestra://` internal storage URI, a `nsfile://` namespace file URI (`nsfile:///requirements.txt` for the flow's namespace, \
+            `nsfile://other.namespace/requirements.txt` for another namespace, subject to the allowed-namespaces rules), \
+            or a relative path such as `requirements.txt`, looked up first in the task working directory and then in the namespace files of the flow's namespace. \
+            Absolute paths, `file://` URIs and paths leaving the working directory are rejected.
+
+            When `dependencies` is also set, both lists are merged. The dependency cache key is computed from the resulting list and the Python version, \
+            so editing the file invalidates the cache. The content of the file is not rendered as a template.
+
+            Supported syntax: comments, blank lines, `\\` line continuations, version specifiers, extras, environment markers and direct references (`pkg @ https://...`). \
+            Any option starting with `-` (`-r`, `-c`, `-e`, `--index-url`, `--extra-index-url`, `--find-links`, `--hash`, ...) is not supported and fails the task with the offending line number.
+            """
+    )
+    @PluginProperty(group = "advanced")
+    Property<String> getRequirementsFile();
+
+    @Schema(
         title = "The version of Python to use for the script",
         description = "If no version is explicitly specified, the task will attempt to extract the version from the configured container image or from the local Python installation depending on the configured task runner.\n" +
             "The version is parsed from `containerImage` only when it matches the pattern `python:<numeric-version>` (e.g. `python:3.12`, `" + DEFAULT_IMAGE + "`). Tags like `latest` or custom images (e.g. `ghcr.io/kestra-io/pydata:latest`) will not be detected.\n" +

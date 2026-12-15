@@ -349,6 +349,26 @@ import lombok.experimental.SuperBuilder;
                       - "Total Marks: {{ outputs.generate_output.vars.total_marks }}"
                       - "Average Marks: {{ outputs.generate_output.vars.average_marks }}"
                 """
+        ),
+        @Example(
+            full = true,
+            title = """
+                Install the dependencies listed in a `requirements.txt` namespace file. The file content is part of the dependency cache key, so editing it refreshes the cache.
+                """,
+            code = """
+                id: python_requirements_file
+                namespace: company.team
+
+                tasks:
+                  - id: python
+                    type: io.kestra.plugin.scripts.python.Script
+                    namespaceFiles:
+                      enabled: true
+                    requirementsFile: requirements.txt
+                    script: |
+                      import requests
+                      print(requests.__version__)
+                """
         )
     },
     metrics = {
