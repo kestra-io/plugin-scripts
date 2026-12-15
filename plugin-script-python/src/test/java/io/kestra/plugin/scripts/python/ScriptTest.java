@@ -95,6 +95,25 @@ class ScriptTest {
         assertThat(((io.kestra.plugin.scripts.exec.scripts.models.ScriptOutput) pythonException.getOutput()).getStdOutLineCount(), is(0));
     }
 
+    @Test
+    void requirementsFileOnProcessRunner() throws Exception {
+        var python = Script.builder()
+            .id("python-script-requirements-file-" + UUID.randomUUID())
+            .type(Script.class.getName())
+            .runner(RunnerType.PROCESS)
+            .pythonVersion(Property.ofValue("3.13"))
+            .requirementsFile(Property.ofValue("requirements.txt"))
+            .script(Property.ofValue("import six;print('::{\"outputs\": {\"extract\":\"' + six.__version__ + '\"}}::')"))
+            .build();
+        var runContext = TestsUtils.mockRunContext(runContextFactory, python, ImmutableMap.of());
+        runContext.workingDir().createFile("requirements.txt", "six==1.16.0\n".getBytes(StandardCharsets.UTF_8));
+
+        var run = python.run(runContext);
+
+        assertThat(run.getExitCode(), is(0));
+        assertThat(run.getVars().get("extract"), is("1.16.0"));
+    }
+
     @ParameterizedTest
     @MethodSource("source")
     void requirements(RunnerType runner, DockerOptions dockerOptions) throws Exception {

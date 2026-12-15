@@ -171,7 +171,7 @@ class CommandsTest {
 
     @Test
     void requirementsFileFromInternalStorage() throws Exception {
-        URI put = storageInterface.put(
+        var put = storageInterface.put(
             TenantService.MAIN_TENANT,
             null,
             new URI("/file/storage/tests/scripts/python/requirements-" + UUID.randomUUID() + ".txt"),

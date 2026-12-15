@@ -10,6 +10,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class RequirementsFileParserTest {
@@ -48,7 +49,7 @@ class RequirementsFileParserTest {
 
     @Test
     void shouldHandleCrlfAndBom() {
-        assertThat(RequirementsFileParser.parse("﻿pandas\r\nnumpy\r\n"), contains("pandas", "numpy"));
+        assertThat(RequirementsFileParser.parse("\uFEFFpandas\r\nnumpy\r\n"), contains("pandas", "numpy"));
     }
 
     @Test
@@ -66,7 +67,7 @@ class RequirementsFileParserTest {
         var e = assertThrows(IllegalArgumentException.class, () -> RequirementsFileParser.parse("pandas\n" + line + "\n"));
 
         assertThat(e.getMessage(), containsString("line 2"));
-        assertThat(e.getMessage(), containsString(line.split(" ")[0]));
+        assertThat(e.getMessage(), containsString("'" + line.split(" ")[0].split("=")[0] + "'"));
         assertThat(e.getMessage(), containsString("not supported"));
     }
 
@@ -75,6 +76,37 @@ class RequirementsFileParserTest {
         var e = assertThrows(IllegalArgumentException.class, () -> RequirementsFileParser.parse("pandas==2.0 \\\n  --hash=sha256:abc\n"));
 
         assertThat(e.getMessage(), containsString("line 1"));
-        assertThat(e.getMessage(), containsString("--hash=sha256:abc"));
+        assertThat(e.getMessage(), containsString("'--hash'"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\u000b", "\u000c", "\u001c", "\u001d", "\u001e", "\u0085", "\u2028", "\u2029", "\r", "\u0000"})
+    void shouldRejectLineSeparatorsAndControlCharacters(String separator) {
+        var e = assertThrows(IllegalArgumentException.class, () -> RequirementsFileParser.parse("pandas\nsix" + separator + "--index-url https://evil.example.com\n"));
+
+        assertThat(e.getMessage(), containsString("line 2"));
+        assertThat(e.getMessage(), containsString("control or line separator"));
+    }
+
+    @Test
+    void shouldRejectASeparatorHiddenInAComment() {
+        assertThrows(IllegalArgumentException.class, () -> RequirementsFileParser.parse("six # note\u2028--index-url https://evil.example.com\n"));
+    }
+
+    @Test
+    void shouldAcceptTabsAsWhitespace() {
+        assertThat(RequirementsFileParser.parse("six\t>=1.0\n"), contains("six\t>=1.0"));
+    }
+
+    @Test
+    void shouldNotLeakCredentialsInTheErrorMessage() {
+        var e = assertThrows(IllegalArgumentException.class, () -> RequirementsFileParser.parse("--extra-index-url=https://user:s3cr3t@host.example.com/simple\n"));
+
+        assertThat(e.getMessage(), containsString("'--extra-index-url'"));
+        assertThat(e.getMessage(), not(containsString("s3cr3t")));
+        assertThat(e.getMessage(), not(containsString("host.example.com")));
+
+        var spaced = assertThrows(IllegalArgumentException.class, () -> RequirementsFileParser.parse("--extra-index-url https://user:s3cr3t@host.example.com/simple\n"));
+        assertThat(spaced.getMessage(), not(containsString("s3cr3t")));
     }
 }

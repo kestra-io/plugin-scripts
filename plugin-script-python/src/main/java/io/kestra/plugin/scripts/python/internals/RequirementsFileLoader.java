@@ -14,10 +14,9 @@ import java.nio.file.Path;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.storages.NamespaceFile;
 
-/**
- * Reads a requirements file from internal storage, namespace files or the task working directory.
- */
 public class RequirementsFileLoader {
+
+    private static final int MAX_FILE_SIZE = 1024 * 1024;
 
     private final RunContext runContext;
 
@@ -81,7 +80,7 @@ public class RequirementsFileLoader {
             if (!local.toRealPath().startsWith(workingDir.toRealPath())) {
                 throw new IllegalArgumentException("`requirementsFile` '" + reference + "' points outside the task working directory.");
             }
-            try (var is = Files.newInputStream(local)) {
+            try (var is = Files.newInputStream(local.toRealPath())) {
                 return decode(is, reference);
             }
         }
@@ -110,10 +109,14 @@ public class RequirementsFileLoader {
 
     private static String decode(final InputStream is, final String reference) throws IOException {
         try {
+            var bytes = is.readNBytes(MAX_FILE_SIZE + 1);
+            if (bytes.length > MAX_FILE_SIZE) {
+                throw new IllegalArgumentException("`requirementsFile` '" + reference + "' is larger than the 1 MiB limit.");
+            }
             return StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(is.readAllBytes()))
+                .decode(ByteBuffer.wrap(bytes))
                 .toString();
         } catch (CharacterCodingException e) {
             throw new IllegalArgumentException("`requirementsFile` '" + reference + "' is not valid UTF-8.", e);

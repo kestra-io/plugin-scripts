@@ -4,23 +4,22 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
-/**
- * Turns the content of a {@code requirements.txt} into a list of package specifiers.
- */
 public final class RequirementsFileParser {
 
     private static final Pattern INLINE_COMMENT = Pattern.compile("(^|\\s)#.*$");
     private static final Pattern LINE_BREAK = Pattern.compile("\\r?\\n");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    // pip splits lines with Python's splitlines(), which breaks on more characters than '\n': none may reach it.
+    private static final Pattern FORBIDDEN_CHARACTER = Pattern.compile("[\\p{Cc}\\u2028\\u2029&&[^\\t]]");
 
     private RequirementsFileParser() {
     }
 
     /**
-     * @throws IllegalArgumentException when a line holds an option (any token starting with {@code -}).
+     * @throws IllegalArgumentException when a line holds an option (any token starting with {@code -}) or a control character.
      */
     public static List<String> parse(final String content) {
-        var text = content.startsWith("﻿") ? content.substring(1) : content;
+        var text = content.startsWith("\uFEFF") ? content.substring(1) : content;
         var requirements = new ArrayList<String>();
         var current = new StringBuilder();
         var startLine = 0;
@@ -28,6 +27,11 @@ public final class RequirementsFileParser {
 
         for (var rawLine : LINE_BREAK.split(text, -1)) {
             lineNumber++;
+            if (FORBIDDEN_CHARACTER.matcher(rawLine).find()) {
+                throw new IllegalArgumentException(
+                    "Unsupported control or line separator character at line " + lineNumber + " of the requirements file. Remove it from `requirementsFile`."
+                );
+            }
             var line = INLINE_COMMENT.matcher(rawLine).replaceFirst("");
             var continued = line.stripTrailing().endsWith("\\");
             if (continued) {
@@ -55,9 +59,11 @@ public final class RequirementsFileParser {
         }
         for (var token : WHITESPACE.split(line)) {
             if (token.startsWith("-")) {
+                // Only the option name: the value may hold credentials (e.g. an index URL with a token).
+                var name = token.contains("=") ? token.substring(0, token.indexOf('=')) : token;
                 throw new IllegalArgumentException(
-                    "Unsupported directive '" + token + "' at line " + lineNumber + " of the requirements file: '" + line
-                        + "'. Options starting with '-' are not supported in `requirementsFile`; only package specifiers are."
+                    "Unsupported directive '" + name + "' at line " + lineNumber
+                        + " of the requirements file. Options starting with '-' are not supported in `requirementsFile`; only package specifiers are."
                 );
             }
         }

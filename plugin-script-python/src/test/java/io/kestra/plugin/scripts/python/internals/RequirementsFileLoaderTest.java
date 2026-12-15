@@ -1,12 +1,15 @@
 package io.kestra.plugin.scripts.python.internals;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.UUID;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import io.kestra.core.junit.annotations.KestraTest;
@@ -75,7 +78,7 @@ class RequirementsFileLoaderTest {
     @Test
     void shouldLoadFromKestraUri() throws Exception {
         var runContext = newRunContext();
-        URI uri = storageInterface.put(TenantService.MAIN_TENANT, null, new URI("/file/storage/tests/requirements-" + UUID.randomUUID() + ".txt"), bytes("six\n"));
+        var uri = storageInterface.put(TenantService.MAIN_TENANT, null, new URI("/file/storage/tests/requirements-" + UUID.randomUUID() + ".txt"), bytes("six\n"));
 
         assertThat(new RequirementsFileLoader(runContext).load(uri.toString()), is("six\n"));
     }
@@ -105,5 +108,53 @@ class RequirementsFileLoaderTest {
 
         var fileUri = assertThrows(IllegalArgumentException.class, () -> loader.load("file:///etc/passwd"));
         assertThat(fileUri.getMessage(), containsString("Unsupported"));
+    }
+
+    @Test
+    void shouldRejectASymlinkedFilePointingOutsideTheWorkingDirectory() throws Exception {
+        var runContext = newRunContext();
+        var outside = Files.createTempFile("outside-requirements", ".txt");
+        try {
+            Files.writeString(outside, "six\n");
+            assumeSymlinkCreated(runContext.workingDir().path().resolve("link.txt"), outside);
+
+            var e = assertThrows(IllegalArgumentException.class, () -> new RequirementsFileLoader(runContext).load("link.txt"));
+            assertThat(e.getMessage(), containsString("outside the task working directory"));
+        } finally {
+            Files.deleteIfExists(outside);
+        }
+    }
+
+    @Test
+    void shouldRejectAFileBehindASymlinkedDirectoryPointingOutsideTheWorkingDirectory() throws Exception {
+        var runContext = newRunContext();
+        var outsideDir = Files.createTempDirectory("outside-requirements");
+        try {
+            Files.writeString(outsideDir.resolve("requirements.txt"), "six\n");
+            assumeSymlinkCreated(runContext.workingDir().path().resolve("linked-dir"), outsideDir);
+
+            var e = assertThrows(IllegalArgumentException.class, () -> new RequirementsFileLoader(runContext).load("linked-dir/requirements.txt"));
+            assertThat(e.getMessage(), containsString("outside the task working directory"));
+        } finally {
+            Files.deleteIfExists(outsideDir.resolve("requirements.txt"));
+            Files.deleteIfExists(outsideDir);
+        }
+    }
+
+    @Test
+    void shouldRejectAFileLargerThanTheLimit() throws Exception {
+        var runContext = newRunContext();
+        runContext.workingDir().createFile("big.txt", ("a".repeat(1024) + "\n").repeat(1025).getBytes(StandardCharsets.UTF_8));
+
+        var e = assertThrows(IllegalArgumentException.class, () -> new RequirementsFileLoader(runContext).load("big.txt"));
+        assertThat(e.getMessage(), containsString("1 MiB"));
+    }
+
+    private static void assumeSymlinkCreated(Path link, Path target) throws Exception {
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (UnsupportedOperationException | IOException e) {
+            Assumptions.abort("Symbolic links are not supported on this filesystem");
+        }
     }
 }
