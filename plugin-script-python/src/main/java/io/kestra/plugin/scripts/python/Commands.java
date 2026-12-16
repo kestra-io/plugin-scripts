@@ -409,11 +409,11 @@ public class Commands extends AbstractPythonExecScript implements RunnableTask<S
 
         CommandsWrapper commandsWrapper = this.commands(runContext);
 
-        // Stage the input files before the environment setup so `requirementsFile` can point to one of them, as in `Script`.
-        // The wrapper writes them again when running, which only rewrites the same content.
-        commandsWrapper = commandsWrapper.withInputFiles(
-            FilesService.inputFiles(runContext, commandsWrapper.getTaskRunner().additionalVars(runContext, commandsWrapper), this.getInputFiles())
-        );
+        // `requirementsFile` can point to an input file, so write them before the setup. The wrapper keeps the original
+        // `inputFiles`: handing it the rendered ones would render them twice and break `{% raw %}` blocks.
+        if (this.requirementsFile != null) {
+            FilesService.inputFiles(runContext, commandsWrapper.getTaskRunner().additionalVars(runContext, commandsWrapper), this.getInputFiles());
+        }
 
         PackageManagerType resolvedPackageManager = runContext.render(this.packageManager).as(PackageManagerType.class).orElse(PackageManagerType.PIP);
         PythonEnvironmentManager pythonEnvironmentManager = new PythonEnvironmentManager(runContext, this, resolvedPackageManager);

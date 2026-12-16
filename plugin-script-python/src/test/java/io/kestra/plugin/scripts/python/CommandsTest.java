@@ -226,6 +226,25 @@ class CommandsTest {
         assertThat(run.getStdOutLineCount(), is(2));
     }
 
+    @Test
+    void inputFilesAreRenderedOnceWithoutRequirementsFile() throws Exception {
+        List<LogEntry> logs = new CopyOnWriteArrayList<>();
+        Flux<LogEntry> receive = TestsUtils.receive(logQueue, l -> logs.add(l.getLeft()));
+
+        var task = Commands.builder()
+            .id("python-commands-" + UUID.randomUUID())
+            .type(Commands.class.getName())
+            .inputFiles(ImmutableMap.of("raw.txt", "{% raw %}{{ name }}{% endraw %}"))
+            .commands(Property.ofValue(List.of("cat raw.txt")))
+            .build();
+
+        var run = task.run(TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of()));
+
+        assertThat(run.getExitCode(), is(0));
+        TestsUtils.awaitLog(logs, log -> log.getMessage() != null && log.getMessage().contains("{{ name }}"));
+        receive.blockLast();
+    }
+
     @ParameterizedTest
     @EnumSource(PackageManagerType.class)
     void shouldFailWithThePackageManagerErrorOnAnInvalidSpecifier(PackageManagerType packageManager) throws Exception {

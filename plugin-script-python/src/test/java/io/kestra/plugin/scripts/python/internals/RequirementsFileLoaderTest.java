@@ -6,6 +6,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -13,11 +14,13 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import io.kestra.core.junit.annotations.KestraTest;
+import io.kestra.core.models.flows.Flow;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.storages.StorageInterface;
 import io.kestra.core.tenant.TenantService;
+import io.kestra.core.utils.TestsUtils;
 import io.kestra.plugin.scripts.python.Script;
 
 import jakarta.inject.Inject;
@@ -64,6 +67,28 @@ class RequirementsFileLoaderTest {
         runContext.storage().namespace().putFile(Path.of("requirements-" + runContext.flowInfo().id() + ".txt"), bytes("idna\n"));
 
         assertThat(new RequirementsFileLoader(runContext).load("requirements-" + runContext.flowInfo().id() + ".txt"), is("idna\n"));
+    }
+
+    @Test
+    void shouldLoadNamespaceFileWhenTheNamespaceContainsAnUnderscore() throws Exception {
+        var task = Script.builder()
+            .id("requirements-loader-" + UUID.randomUUID())
+            .type(Script.class.getName())
+            .script(Property.ofValue("print('hello')"))
+            .build();
+        var flow = Flow.builder()
+            .id("underscore")
+            .namespace("my_team." + UUID.randomUUID().toString().replace("-", ""))
+            .tenantId(TenantService.MAIN_TENANT)
+            .revision(1)
+            .tasks(List.of(task))
+            .build();
+        var execution = TestsUtils.mockExecution(flow, Map.of(), null);
+        var runContext = runContextFactory.of(flow, task, execution, TestsUtils.mockTaskRun(execution, task));
+        var name = "requirements-" + UUID.randomUUID() + ".txt";
+        runContext.storage().namespace().putFile(Path.of(name), bytes("underscore\n"));
+
+        assertThat(new RequirementsFileLoader(runContext).load(name), is("underscore\n"));
     }
 
     @Test

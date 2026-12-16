@@ -105,7 +105,7 @@ public class RequirementsFileLoader {
         var namespacePath = NamespaceFile.normalize(relative);
         if (runContext.storage().namespace(namespace).exists(namespacePath)) {
             try {
-                return fetch(new URI(Namespace.NAMESPACE_FILE_SCHEME, namespace, namespacePath.toString(), null), reference);
+                return fetch(new URI(Namespace.NAMESPACE_FILE_SCHEME, namespace, namespacePath.toString(), null, null), reference);
             } catch (URISyntaxException e) {
                 throw new IllegalArgumentException("Invalid `requirementsFile` '" + reference + "': " + e.getMessage(), e);
             }

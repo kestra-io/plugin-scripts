@@ -699,7 +699,7 @@ public class PythonDependenciesResolver {
         }
     }
 
-    private static final Pattern URL_CREDENTIALS = Pattern.compile("(?i)([a-z][a-z0-9+.-]*://)[^/\\s@]+@");
+    private static final Pattern URL_CREDENTIALS = Pattern.compile("(?i)([a-z][a-z0-9+.-]*://)[^/\\s]+@");
 
     /**
      * Masks the credentials of URLs ({@code scheme://user:pass@host}) so tool output can be surfaced in errors.

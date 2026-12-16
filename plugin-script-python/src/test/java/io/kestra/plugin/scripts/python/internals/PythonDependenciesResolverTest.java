@@ -272,6 +272,12 @@ class PythonDependenciesResolverTest {
     }
 
     @Test
+    void shouldRedactPasswordsContainingAtSign() {
+        assertThat(PythonDependenciesResolver.redactCredentials("https://user:p@ss@host/simple"), is("https://***@host/simple"));
+        assertThat(PythonDependenciesResolver.redactCredentials("https://host/simple"), is("https://host/simple"));
+    }
+
+    @Test
     void shouldFailWithRedactedOutputOnNonZeroExit() {
         var status = new PythonDependenciesResolver.ExecExitStatus(2, List.of(), List.of("no match for https://u:p@host/x"));
 
