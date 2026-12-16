@@ -32,7 +32,8 @@ public interface PythonBasedPlugin extends Plugin {
             Accepted values: a `kestra://` internal storage URI, a `nsfile://` namespace file URI (`nsfile:///requirements.txt` for the flow's namespace, \
             `nsfile://other.namespace/requirements.txt` for another namespace, subject to the allowed-namespaces rules), \
             or a relative path such as `requirements.txt`, looked up first in the task working directory and then in the namespace files of the flow's namespace. \
-            Absolute paths, `file://` URIs and paths leaving the working directory are rejected.
+            Absolute paths, `file://` URIs and paths leaving the working directory are rejected. \
+            Files fetched through `namespaceFiles.namespaces` are not looked up: reference them with `nsfile://other.namespace/...`.
 
             When `dependencies` is also set, both lists are merged. The dependency cache key is computed from the resulting list and the Python version, \
             so editing the file invalidates the cache. The content of the file is not rendered as a template.

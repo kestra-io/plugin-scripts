@@ -9,9 +9,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import com.google.common.collect.ImmutableMap;
 
+import io.kestra.core.exceptions.KestraRuntimeException;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.executions.LogEntry;
 import io.kestra.core.models.property.Property;
@@ -30,7 +33,9 @@ import jakarta.inject.Named;
 import reactor.core.publisher.Flux;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @KestraTest
 class CommandsTest {
@@ -203,5 +208,39 @@ class CommandsTest {
         var run = task.run(runContext);
 
         assertThat(run.getExitCode(), is(0));
+    }
+
+    @Test
+    void requirementsFileFromInputFiles() throws Exception {
+        var task = Commands.builder()
+            .id("python-commands-" + UUID.randomUUID())
+            .type(Commands.class.getName())
+            .inputFiles(ImmutableMap.of("requirements.txt", "six\n"))
+            .requirementsFile(Property.ofValue("requirements.txt"))
+            .commands(Property.ofValue(List.of("python -c \"import six; print('six ok')\"", "cat requirements.txt")))
+            .build();
+
+        var run = task.run(TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of()));
+
+        assertThat(run.getExitCode(), is(0));
+        assertThat(run.getStdOutLineCount(), is(2));
+    }
+
+    @ParameterizedTest
+    @EnumSource(PackageManagerType.class)
+    void shouldFailWithThePackageManagerErrorOnAnInvalidSpecifier(PackageManagerType packageManager) throws Exception {
+        var task = Commands.builder()
+            .id("python-commands-" + UUID.randomUUID())
+            .type(Commands.class.getName())
+            .packageManager(Property.ofValue(packageManager))
+            .inputFiles(ImmutableMap.of("requirements.txt", "six=1.16.0\n"))
+            .requirementsFile(Property.ofValue("requirements.txt"))
+            .commands(Property.ofValue(List.of("python -c \"print('unreachable')\"")))
+            .build();
+
+        var e = assertThrows(KestraRuntimeException.class, () -> task.run(TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of())));
+
+        assertThat(e.getMessage(), containsString(packageManager == PackageManagerType.UV ? "uv pip compile" : "pip install"));
+        assertThat(e.getMessage(), containsString("six=1.16.0"));
     }
 }

@@ -76,6 +76,28 @@ class RequirementsFileLoaderTest {
     }
 
     @Test
+    void shouldLoadFromNsfileUriOfAnotherNamespace() throws Exception {
+        var runContext = newRunContext();
+        var name = "nsfile-other-" + UUID.randomUUID() + ".txt";
+        var other = "other." + UUID.randomUUID().toString().replace("-", "");
+        runContext.storage().namespace().putFile(Path.of(name), bytes("own-namespace\n"));
+        runContext.storage().namespace(other).putFile(Path.of(name), bytes("other-namespace\n"));
+
+        assertThat(new RequirementsFileLoader(runContext).load("nsfile://" + other + "/" + name), is("other-namespace\n"));
+        assertThat(new RequirementsFileLoader(runContext).load("nsfile:///" + name), is("own-namespace\n"));
+    }
+
+    @Test
+    void shouldNameTheNamespaceWhenTheNsfileIsMissing() throws Exception {
+        var e = assertThrows(
+            IllegalArgumentException.class,
+            () -> new RequirementsFileLoader(newRunContext()).load("nsfile://other.ns/missing-" + UUID.randomUUID() + ".txt")
+        );
+
+        assertThat(e.getMessage(), containsString("other.ns"));
+    }
+
+    @Test
     void shouldLoadFromKestraUri() throws Exception {
         var runContext = newRunContext();
         var uri = storageInterface.put(TenantService.MAIN_TENANT, null, new URI("/file/storage/tests/requirements-" + UUID.randomUUID() + ".txt"), bytes("six\n"));

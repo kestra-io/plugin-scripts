@@ -14,6 +14,7 @@ import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.runners.TargetOS;
+import io.kestra.core.runners.FilesService;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.scripts.exec.scripts.models.DockerOptions;
 import io.kestra.plugin.scripts.exec.scripts.models.ScriptOutput;
@@ -407,6 +408,12 @@ public class Commands extends AbstractPythonExecScript implements RunnableTask<S
         TargetOS os = runContext.render(this.targetOS).as(TargetOS.class).orElse(null);
 
         CommandsWrapper commandsWrapper = this.commands(runContext);
+
+        // Stage the input files before the environment setup so `requirementsFile` can point to one of them, as in `Script`.
+        // The wrapper writes them again when running, which only rewrites the same content.
+        commandsWrapper = commandsWrapper.withInputFiles(
+            FilesService.inputFiles(runContext, commandsWrapper.getTaskRunner().additionalVars(runContext, commandsWrapper), this.getInputFiles())
+        );
 
         PackageManagerType resolvedPackageManager = runContext.render(this.packageManager).as(PackageManagerType.class).orElse(PackageManagerType.PIP);
         PythonEnvironmentManager pythonEnvironmentManager = new PythonEnvironmentManager(runContext, this, resolvedPackageManager);

@@ -1,5 +1,6 @@
 package io.kestra.plugin.scripts.python.internals;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -9,10 +10,14 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 
+import io.kestra.core.models.property.URIFetcher;
 import io.kestra.core.runners.RunContext;
+import io.kestra.core.storages.Namespace;
 import io.kestra.core.storages.NamespaceFile;
+import io.kestra.core.storages.StorageContext;
 
 public class RequirementsFileLoader {
 
@@ -43,20 +48,30 @@ public class RequirementsFileLoader {
             throw new IllegalArgumentException("Invalid `requirementsFile` URI '" + reference + "': " + e.getMessage(), e);
         }
 
-        switch (String.valueOf(uri.getScheme()).toLowerCase()) {
-            case "kestra" -> {
-                try (var is = runContext.storage().getFile(uri)) {
-                    return decode(is, reference);
-                }
-            }
-            case "nsfile" -> {
-                var authority = uri.getAuthority();
-                var namespace = authority == null || authority.isBlank() ? runContext.flowInfo().namespace() : authority;
-                var path = NamespaceFile.normalize(Path.of(uri.getPath() == null ? "" : uri.getPath()));
-                return readNamespaceFile(namespace, path, reference);
-            }
-            default -> throw new IllegalArgumentException(
+        // Only kestra:// and nsfile:// are accepted; URIFetcher also handles file://, which must stay rejected.
+        var scheme = String.valueOf(uri.getScheme()).toLowerCase();
+        if (!scheme.equals(StorageContext.KESTRA_SCHEME) && !scheme.equals(Namespace.NAMESPACE_FILE_SCHEME)) {
+            throw new IllegalArgumentException(
                 "Unsupported `requirementsFile` URI scheme in '" + reference + "'. Use a relative path, a `nsfile://` URI or a `kestra://` URI."
+            );
+        }
+
+        // URIFetcher matches the scheme case-sensitively
+        var normalized = scheme.equals(uri.getScheme()) ? uri : URI.create(scheme + reference.substring(scheme.length()));
+        return fetch(normalized, reference);
+    }
+
+    private String fetch(final URI uri, final String reference) throws IOException {
+        try (var is = URIFetcher.of(uri).fetch(runContext)) {
+            return decode(is, reference);
+        } catch (FileNotFoundException | NoSuchFileException e) {
+            var namespace = Namespace.NAMESPACE_FILE_SCHEME.equals(uri.getScheme())
+                ? (uri.getAuthority() == null ? runContext.flowInfo().namespace() : uri.getAuthority())
+                : null;
+            throw new IllegalArgumentException(
+                "`requirementsFile` '" + reference + "' was not found"
+                    + (namespace == null ? "." : " in the namespace files of namespace '" + namespace + "'."),
+                e
             );
         }
     }
@@ -89,23 +104,17 @@ public class RequirementsFileLoader {
         var namespace = runContext.flowInfo().namespace();
         var namespacePath = NamespaceFile.normalize(relative);
         if (runContext.storage().namespace(namespace).exists(namespacePath)) {
-            return readNamespaceFile(namespace, namespacePath, reference);
+            try {
+                return fetch(new URI(Namespace.NAMESPACE_FILE_SCHEME, namespace, namespacePath.toString(), null), reference);
+            } catch (URISyntaxException e) {
+                throw new IllegalArgumentException("Invalid `requirementsFile` '" + reference + "': " + e.getMessage(), e);
+            }
         }
 
         throw new IllegalArgumentException(
             "`requirementsFile` '" + reference + "' was not found in the task working directory nor in the namespace files of namespace '"
                 + namespace + "'."
         );
-    }
-
-    private String readNamespaceFile(final String namespace, final Path path, final String reference) throws IOException {
-        var ns = runContext.storage().namespace(namespace);
-        if (!ns.exists(path)) {
-            throw new IllegalArgumentException("`requirementsFile` '" + reference + "' was not found in the namespace files of namespace '" + namespace + "'.");
-        }
-        try (var is = ns.getFileContent(path)) {
-            return decode(is, reference);
-        }
     }
 
     private static String decode(final InputStream is, final String reference) throws IOException {
