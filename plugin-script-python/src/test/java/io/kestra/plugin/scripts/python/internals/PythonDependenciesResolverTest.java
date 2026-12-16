@@ -18,6 +18,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import io.kestra.core.exceptions.KestraRuntimeException;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
@@ -255,6 +256,30 @@ class PythonDependenciesResolverTest {
 
         assertThat(thrown.get(), is(nullValue()));
         assertThat(status.get().stdOuts(), contains("started"));
+    }
+
+    @Test
+    void shouldRedactUrlCredentials() {
+        var redacted = PythonDependenciesResolver.redactCredentials(
+            "error: https://user:s3cret@pypi.example.com/simple/six and git+ssh://token@host/repo.git failed; https://pypi.org/simple is fine"
+        );
+
+        assertThat(redacted, not(containsString("s3cret")));
+        assertThat(redacted, not(containsString("user:")));
+        assertThat(redacted, not(containsString("token@")));
+        assertThat(redacted, containsString("https://***@pypi.example.com/simple/six"));
+        assertThat(redacted, containsString("https://pypi.org/simple is fine"));
+    }
+
+    @Test
+    void shouldFailWithRedactedOutputOnNonZeroExit() {
+        var status = new PythonDependenciesResolver.ExecExitStatus(2, List.of(), List.of("no match for https://u:p@host/x"));
+
+        var e = assertThrows(KestraRuntimeException.class, () -> PythonDependenciesResolver.requireSuccess(status, "uv pip install"));
+
+        assertThat(e.getMessage(), containsString("'uv pip install' failed with exit code 2"));
+        assertThat(e.getMessage(), containsString("https://***@host/x"));
+        assertThat(e.getMessage(), not(containsString("u:p")));
     }
 
     private PythonDependenciesResolver buildResolver() throws Exception {

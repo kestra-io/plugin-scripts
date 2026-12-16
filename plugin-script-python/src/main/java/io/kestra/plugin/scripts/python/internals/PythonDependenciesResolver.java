@@ -12,6 +12,7 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -364,19 +365,20 @@ public class PythonDependenciesResolver {
         Process process = builder.start();
 
         List<String> outs = new ArrayList<>();
+        List<String> errs = Collections.synchronizedList(new ArrayList<>());
         // A blocking read on a process pipe pins a virtual thread's carrier for the whole install
         Thread stdoutLogger = Thread.ofPlatform().daemon().name("python-dep-resolver-log-out")
             .start(() -> logStream(process.getInputStream(), false, outs::add));
 
         Thread stderrLogger = Thread.ofPlatform().daemon().name("python-dep-resolver-log-err")
-            .start(() -> logStream(process.getErrorStream(), true));
+            .start(() -> logStream(process.getErrorStream(), true, errs::add));
 
         int exitCode = process.waitFor();
 
         stdoutLogger.join();
         stderrLogger.join();
 
-        return new ExecExitStatus(exitCode, outs);
+        return new ExecExitStatus(exitCode, outs, errs);
     }
 
     protected String getUvCmd() {
@@ -691,9 +693,33 @@ public class PythonDependenciesResolver {
         }
     }
 
-    record ExecExitStatus(int exitCode, List<String> stdOuts) {
+    record ExecExitStatus(int exitCode, List<String> stdOuts, List<String> stdErrs) {
         public boolean isSuccess() {
             return exitCode == 0;
         }
+    }
+
+    private static final Pattern URL_CREDENTIALS = Pattern.compile("(?i)([a-z][a-z0-9+.-]*://)[^/\\s@]+@");
+
+    /**
+     * Masks the credentials of URLs ({@code scheme://user:pass@host}) so tool output can be surfaced in errors.
+     */
+    static String redactCredentials(String text) {
+        return text == null ? null : URL_CREDENTIALS.matcher(text).replaceAll("$1***@");
+    }
+
+    /**
+     * Fails when the command exited with a non-zero code, so a broken install is neither reported as a success nor cached.
+     */
+    static void requireSuccess(ExecExitStatus status, String commandName) {
+        if (status.isSuccess()) {
+            return;
+        }
+        List<String> lines = new ArrayList<>(status.stdErrs());
+        lines.addAll(status.stdOuts());
+        throw new KestraRuntimeException(
+            "'" + commandName + "' failed with exit code " + status.exitCode()
+                + (lines.isEmpty() ? "." : ":\n" + redactCredentials(String.join("\n", lines)))
+        );
     }
 }
