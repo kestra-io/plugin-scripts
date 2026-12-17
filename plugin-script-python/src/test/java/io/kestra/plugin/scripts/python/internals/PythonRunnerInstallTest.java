@@ -13,7 +13,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -72,8 +74,9 @@ class PythonRunnerInstallTest {
     }
 
     // A runner configured to keep its containers, or a failed run, leaves them (and their volumes) on the machine.
+    // Best effort: the cleanup never fails or hangs a test.
     @AfterEach
-    void removeDockerResources() throws Exception {
+    void removeDockerResources() {
         for (var runContext : dockerRunContexts) {
             var filters = new ArrayList<String>();
             ScriptService.labels(runContext, "kestra.io/").forEach((key, value) -> {
@@ -86,17 +89,44 @@ class PythonRunnerInstallTest {
         dockerRunContexts.clear();
     }
 
-    private static void removeAll(List<String> list, List<String> filters, List<String> remove) throws Exception {
-        var listCommand = new ArrayList<>(list);
-        listCommand.addAll(filters);
-        var listing = new ProcessBuilder(listCommand).redirectErrorStream(true).start();
-        var ids = new String(listing.getInputStream().readAllBytes(), StandardCharsets.UTF_8).lines().filter(line -> !line.isBlank()).toList();
-        listing.waitFor();
-        if (!ids.isEmpty()) {
-            var removeCommand = new ArrayList<>(remove);
-            removeCommand.addAll(ids);
-            new ProcessBuilder(removeCommand).redirectErrorStream(true).start().waitFor();
+    private static void removeAll(List<String> list, List<String> filters, List<String> remove) {
+        // Without a filter the listing would match every container of the machine
+        if (filters.isEmpty()) {
+            return;
         }
+        try {
+            var listCommand = new ArrayList<>(list);
+            listCommand.addAll(filters);
+            var listing = run(listCommand);
+            if (listing == null) {
+                return;
+            }
+            var ids = listing.lines().filter(line -> !line.isBlank()).toList();
+            if (!ids.isEmpty()) {
+                var removeCommand = new ArrayList<>(remove);
+                removeCommand.addAll(ids);
+                run(removeCommand);
+            }
+        } catch (Exception e) {
+            System.err.println("Could not clean up the Docker resources of the test: " + e.getMessage());
+        }
+    }
+
+    // Returns stdout, or null when the command failed or timed out. Stderr is discarded.
+    private static String run(List<String> command) throws Exception {
+        var process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        var stdout = CompletableFuture.supplyAsync(() -> {
+            try {
+                return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                return "";
+            }
+        });
+        if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            return null;
+        }
+        return process.exitValue() == 0 ? stdout.get(5, TimeUnit.SECONDS) : null;
     }
 
     private Script.ScriptBuilder<?, ?> task() {
