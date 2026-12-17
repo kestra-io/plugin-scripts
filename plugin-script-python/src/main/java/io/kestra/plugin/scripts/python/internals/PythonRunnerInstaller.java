@@ -10,6 +10,8 @@ import java.util.Deque;
 import java.util.List;
 import java.util.function.Consumer;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import io.kestra.core.exceptions.KestraRuntimeException;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.runners.AbstractLogConsumer;
@@ -121,9 +123,14 @@ public class PythonRunnerInstaller {
     }
 
     // Same round trip as for a task runner declared in a flow, which yields a runner with no run state.
-    private static TaskRunner<?> copy(final TaskRunner<?> runner) throws IOException {
+    static TaskRunner<?> copy(final TaskRunner<?> runner) throws IOException {
         final var mapper = JacksonMapper.ofJson();
-        return mapper.readValue(mapper.writeValueAsString(runner), runner.getClass());
+        final var tree = mapper.valueToTree(runner);
+        // The install run must not leave a container or pod that the main run could resume.
+        if (tree instanceof ObjectNode node && node.has("delete")) {
+            node.put("delete", true);
+        }
+        return mapper.treeToValue(tree, runner.getClass());
     }
 
     private KestraRuntimeException installFailed(final int exitCode, final InstallLogConsumer logs) {

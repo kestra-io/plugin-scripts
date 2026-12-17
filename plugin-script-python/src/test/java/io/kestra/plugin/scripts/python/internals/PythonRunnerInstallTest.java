@@ -52,7 +52,7 @@ class PythonRunnerInstallTest {
 
     @Test
     void shouldStartNoProcessOnTheWorkerForADockerRunner() throws Exception {
-        var task = task().build();
+        var task = task().dependencyCacheEnabled(Property.ofValue(false)).build();
         var runContext = mockRunContext(runContextFactory, task, Map.of());
 
         try (MockedConstruction<PythonDependenciesResolver> resolvers = Mockito.mockConstruction(PythonDependenciesResolver.class, Mockito.withSettings().defaultAnswer(Mockito.CALLS_REAL_METHODS))) {
@@ -71,7 +71,7 @@ class PythonRunnerInstallTest {
 
     @Test
     void shouldInstallInTheRunnerWhenTheDeprecatedProcessRunnerIsCombinedWithADockerTaskRunner() throws Exception {
-        var task = task().build();
+        var task = task().dependencyCacheEnabled(Property.ofValue(false)).build();
         var runContext = mockRunContext(runContextFactory, task, Map.of());
         var commands = new CommandsWrapper(runContext)
             .withRunnerType(RunnerType.PROCESS)
@@ -151,6 +151,38 @@ class PythonRunnerInstallTest {
         assertThat(second.pendingInstall(), is(nullValue()));
         // a task instance runs once: its runner kills itself at the end of a run
         assertThat(newTask.get().run(runContext).getExitCode(), is(0));
+    }
+
+    @Test
+    void shouldForceDeleteOnTheInstallCopyOfTheRunnerOnly() throws Exception {
+        var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
+        var docker = Docker.builder().type(Docker.class.getName()).delete(Property.ofValue(false)).build();
+
+        var copy = (Docker) PythonRunnerInstaller.copy(docker);
+
+        assertThat(copy, is(not(org.hamcrest.Matchers.sameInstance(docker))));
+        assertThat(runContext.render(copy.getDelete()).as(Boolean.class).orElseThrow(), is(true));
+        assertThat(runContext.render(docker.getDelete()).as(Boolean.class).orElseThrow(), is(false));
+
+        var process = Process.builder().type(Process.class.getName()).build();
+        var processCopy = PythonRunnerInstaller.copy(process);
+        var mapper = io.kestra.core.serializers.JacksonMapper.ofJson();
+        assertThat(mapper.valueToTree(processCopy), org.hamcrest.Matchers.equalTo(mapper.valueToTree(process)));
+        assertThat(mapper.valueToTree(processCopy).has("delete"), is(false));
+    }
+
+    @Test
+    void shouldRunTheScriptWhenTheRunnerKeepsItsContainers() throws Exception {
+        var task = task()
+            .taskRunner(Docker.builder().type(Docker.class.getName()).delete(Property.ofValue(false)).build())
+            .containerImage(Property.ofValue("python:3.13-slim"))
+            .script(Property.ofValue("import six\nprint('::{\"outputs\": {\"only_the_script\": \"yes\"}}::')"))
+            .build();
+        var runContext = mockRunContext(runContextFactory, task, Map.of());
+
+        var output = task.run(runContext);
+
+        assertThat(output.getVars().get("only_the_script"), is("yes"));
     }
 
     @Test
