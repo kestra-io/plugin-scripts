@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -21,6 +22,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedConstruction;
 import org.mockito.Mockito;
@@ -28,6 +30,7 @@ import org.mockito.Mockito;
 import io.kestra.core.exceptions.KestraRuntimeException;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
+import io.kestra.core.models.tasks.runners.ScriptService;
 import io.kestra.core.models.tasks.runners.TargetOS;
 import io.kestra.core.runners.FilesService;
 import io.kestra.core.runners.RunContext;
@@ -61,6 +64,40 @@ class PythonRunnerInstallTest {
 
     @Inject
     RunContextFactory runContextFactory;
+
+    private final List<RunContext> dockerRunContexts = new CopyOnWriteArrayList<>();
+
+    private void track(RunContext runContext) {
+        dockerRunContexts.add(runContext);
+    }
+
+    // A runner configured to keep its containers, or a failed run, leaves them (and their volumes) on the machine.
+    @AfterEach
+    void removeDockerResources() throws Exception {
+        for (var runContext : dockerRunContexts) {
+            var filters = new ArrayList<String>();
+            ScriptService.labels(runContext, "kestra.io/").forEach((key, value) -> {
+                filters.add("--filter");
+                filters.add("label=" + key + "=" + value);
+            });
+            removeAll(List.of("docker", "ps", "-aq"), filters, List.of("docker", "rm", "-f"));
+            removeAll(List.of("docker", "volume", "ls", "-q"), filters, List.of("docker", "volume", "rm", "-f"));
+        }
+        dockerRunContexts.clear();
+    }
+
+    private static void removeAll(List<String> list, List<String> filters, List<String> remove) throws Exception {
+        var listCommand = new ArrayList<>(list);
+        listCommand.addAll(filters);
+        var listing = new ProcessBuilder(listCommand).redirectErrorStream(true).start();
+        var ids = new String(listing.getInputStream().readAllBytes(), StandardCharsets.UTF_8).lines().filter(line -> !line.isBlank()).toList();
+        listing.waitFor();
+        if (!ids.isEmpty()) {
+            var removeCommand = new ArrayList<>(remove);
+            removeCommand.addAll(ids);
+            new ProcessBuilder(removeCommand).redirectErrorStream(true).start().waitFor();
+        }
+    }
 
     private Script.ScriptBuilder<?, ?> task() {
         return Script.builder()
@@ -148,6 +185,7 @@ class PythonRunnerInstallTest {
         var strategy = Docker.FileHandlingStrategy.VOLUME;
         var marker = "/tmp/kestra-install-marker-" + UUID.randomUUID();
         var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
+        track(runContext);
         var workingDir = runContext.workingDir().path();
         writeLocalPackage(workingDir.resolve("localpkg-src"), marker);
         Supplier<Script> newTask = () -> task()
@@ -201,6 +239,7 @@ class PythonRunnerInstallTest {
             .script(Property.ofValue("import six\nprint('::{\"outputs\": {\"only_the_script\": \"yes\"}}::')"))
             .build();
         var runContext = mockRunContext(runContextFactory, task, Map.of());
+        track(runContext);
 
         var output = task.run(runContext);
 
@@ -215,6 +254,7 @@ class PythonRunnerInstallTest {
             .dependencies(Property.ofValue(List.of("this-package-does-not-exist-kestra-0000==9.9.9")))
             .build();
         var runContext = mockRunContext(runContextFactory, task, Map.of());
+        track(runContext);
 
         var e = assertThrows(Exception.class, () -> task.run(runContext));
 
