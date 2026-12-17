@@ -1,6 +1,7 @@
 package io.kestra.plugin.scripts.python;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -13,9 +14,9 @@ import io.kestra.plugin.scripts.python.internals.PythonBasedPlugin;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
-import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
@@ -62,12 +63,25 @@ public abstract class AbstractPythonExecScript extends AbstractExecScript implem
     @ToString.Exclude
     private final AtomicReference<TaskRunner<?>> installRunner = new AtomicReference<>();
 
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private final AtomicBoolean killed = new AtomicBoolean(false);
+
+    /**
+     * Registers the runner of the install run, or {@code null} once that run is over.
+     */
     protected void registerInstallRunner(final TaskRunner<?> runner) {
         installRunner.set(runner);
+        if (runner != null && killed.get()) {
+            runner.kill();
+        }
     }
 
     @Override
     public void kill() {
+        killed.set(true);
         super.kill();
         final var runner = installRunner.get();
         if (runner != null) {

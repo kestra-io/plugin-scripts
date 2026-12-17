@@ -6,9 +6,14 @@ import java.net.URI;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.FileVisitResult;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
@@ -232,30 +237,35 @@ public class PythonDependenciesResolver {
      * @throws IOException if an error occurred while reading the {@code stream}.
      */
     public ResolvedPythonPackages getPythonLibs(final String version, final String hash, final InputStream stream) throws IOException {
-        final Path workingDirPath = workingDir.path();
-        final Path libDirPath = workingDirPath.resolve(WORKING_DIR_ADDITIONAL_PYTHON_LIB).normalize();
-        long totalBytes = 0;
-        int entries = 0;
+        final var workingDirPath = workingDir.path();
+        final var libDirPath = workingDirPath.resolve(WORKING_DIR_ADDITIONAL_PYTHON_LIB).normalize();
+        final var lockFilePath = workingDirPath.resolve(getRequirementTxtFilename(hash)).normalize();
+        var totalBytes = 0L;
+        var entries = 0;
+
+        // Only regular files and directories created here are used: whatever is already at these paths is removed
+        // first, without following links.
+        deleteWithoutFollowingLinks(libDirPath);
+        deleteWithoutFollowingLinks(lockFilePath);
+        deleteWithoutFollowingLinks(workingDirPath.resolve(PythonRunnerInstaller.SCRATCH_DIR));
+        Files.createDirectories(libDirPath);
 
         try (
-            GzipCompressorInputStream gzis = new GzipCompressorInputStream(stream);
-            TarArchiveInputStream tais = new TarArchiveInputStream(gzis)
+            var gzis = new GzipCompressorInputStream(stream);
+            var tais = new TarArchiveInputStream(gzis)
         ) {
             TarArchiveEntry entry;
             while ((entry = tais.getNextEntry()) != null) {
                 if (++entries > MAX_ARCHIVE_ENTRIES) {
-                    throw new IOException("Python dependencies archive has more than " + MAX_ARCHIVE_ENTRIES + " entries");
+                    throw new IOException(
+                        "The Python dependencies archive has more than " + MAX_ARCHIVE_ENTRIES + " entries. "
+                            + "Reduce the number of dependencies, or use an image with the packages pre-installed."
+                    );
                 }
 
-                String entryName = entry.getName();
-                Path outputPath;
-                boolean lockFile = entryName.equals(ResolvedPythonPackages.REQUIREMENTS_TXT);
-
-                if (lockFile) {
-                    outputPath = workingDirPath.resolve(getRequirementTxtFilename(hash)).normalize();
-                } else {
-                    outputPath = libDirPath.resolve(entryName).normalize();
-                }
+                final var entryName = entry.getName();
+                final var lockFile = entryName.equals(ResolvedPythonPackages.REQUIREMENTS_TXT);
+                final var outputPath = lockFile ? lockFilePath : libDirPath.resolve(entryName).normalize();
 
                 // Only regular files and directories are restored, never links
                 if (entry.isSymbolicLink() || entry.isLink() || entry.isCharacterDevice() || entry.isBlockDevice() || entry.isFIFO()) {
@@ -263,21 +273,24 @@ public class PythonDependenciesResolver {
                     continue;
                 }
 
-                // Prevent tar-slip vulnerability
+                // The entry must stay inside the working directory (the lock file) or the packages directory
                 if (!(lockFile ? outputPath.startsWith(workingDirPath) : outputPath.startsWith(libDirPath))) {
                     logger.trace("Skipping entry '{}'", entryName);
                     continue;
                 }
 
                 if (entry.isDirectory()) {
-                    Files.createDirectories(outputPath);
+                    createDirectoriesWithoutLinks(workingDirPath, outputPath);
                 } else {
-                    Files.createDirectories(outputPath.getParent());
-                    try (OutputStream os = Files.newOutputStream(outputPath)) {
+                    createDirectoriesWithoutLinks(workingDirPath, outputPath.getParent());
+                    try (var os = Files.newOutputStream(outputPath, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
                         totalBytes += copyAtMost(tais, os, MAX_ARCHIVE_EXTRACTED_BYTES - totalBytes);
                     }
                     try {
-                        Files.setPosixFilePermissions(outputPath, UnixModeToPosixFilePermissions.toPosixPermissions(entry.getMode()));
+                        final var view = Files.getFileAttributeView(outputPath, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+                        if (view != null) {
+                            view.setPermissions(UnixModeToPosixFilePermissions.toPosixPermissions(entry.getMode()));
+                        }
                     } catch (UnsupportedOperationException | IOException e) {
                         // File system does not support POSIX permissions (e.g., Windows)
                     }
@@ -293,14 +306,55 @@ public class PythonDependenciesResolver {
         );
     }
 
+    static void deleteWithoutFollowingLinks(final Path path) throws IOException {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        // walkFileTree does not follow links: a link is deleted itself, never its target
+        Files.walkFileTree(path, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(final Path file, final BasicFileAttributes attrs) throws IOException {
+                Files.delete(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(final Path dir, final IOException exc) throws IOException {
+                if (exc != null) {
+                    throw exc;
+                }
+                Files.delete(dir);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    // Creates the missing directories one level at a time, and refuses any existing link on the way down from the root.
+    private static void createDirectoriesWithoutLinks(final Path root, final Path directory) throws IOException {
+        var current = root;
+        for (final var name : root.relativize(directory)) {
+            current = current.resolve(name);
+            if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Cannot restore the Python dependencies: '" + current + "' is not a plain directory.");
+                }
+            } else {
+                Files.createDirectory(current);
+            }
+        }
+    }
+
     private static long copyAtMost(final InputStream in, final OutputStream out, final long limit) throws IOException {
-        final byte[] buffer = new byte[8192];
-        long copied = 0;
+        final var buffer = new byte[8192];
+        var copied = 0L;
         int read;
         while ((read = in.read(buffer)) != -1) {
             copied += read;
             if (copied > limit) {
-                throw new IOException("Python dependencies archive is larger than " + MAX_ARCHIVE_EXTRACTED_BYTES + " bytes once extracted");
+                throw new IOException(
+                    "The Python dependencies archive is larger than " + (MAX_ARCHIVE_EXTRACTED_BYTES >> 30) + " GiB once extracted. "
+                        + "Reduce the size of the dependencies, or use an image with the packages pre-installed."
+                );
             }
             out.write(buffer, 0, read);
         }

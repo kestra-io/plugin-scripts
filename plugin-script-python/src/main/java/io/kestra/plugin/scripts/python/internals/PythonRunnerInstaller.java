@@ -3,13 +3,16 @@ package io.kestra.plugin.scripts.python.internals;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.function.Consumer;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import io.kestra.core.exceptions.KestraRuntimeException;
@@ -61,20 +64,20 @@ public class PythonRunnerInstaller {
      * Runs the install in the task runner of the given commands.
      * <p>
      * A runner kills itself when a run ends, so it cannot serve a second run: the install gets its own copy, handed to
-     * {@code onInstallRunner} so that killing the task can stop it.
+     * {@code onInstallRunner} so that killing the task can stop it, and handed {@code null} once the install run is over.
      *
      * @return the archive, downloaded in the working directory. The caller owns it and must delete it.
      */
     public Path install(final CommandsWrapper commands, final PendingInstall pending, final PackageManagerType packageManager,
         final Consumer<TaskRunner<?>> onInstallRunner) throws Exception {
-        final TaskRunner<?> runner = commands.getTaskRunner();
-        final TaskRunner<?> installRunner = copy(runner);
+        final var runner = commands.getTaskRunner();
+        final var installRunner = copy(runner);
         onInstallRunner.accept(installRunner);
-        final Path workingDir = runContext.workingDir().path();
-        final TargetOS targetOS = commands.getTargetOS() == null ? TargetOS.AUTO : commands.getTargetOS();
+        final var workingDir = runContext.workingDir().path();
+        final var targetOS = commands.getTargetOS() == null ? TargetOS.AUTO : commands.getTargetOS();
 
-        final var requirementsIn = Files.write(workingDir.resolve(pending.hash() + "-" + ResolvedPythonPackages.REQUIREMENTS_IN), pending.requirements(), StandardCharsets.UTF_8);
-        final var archiveScript = Files.writeString(workingDir.resolve(ARCHIVE_SCRIPT), ARCHIVE_SCRIPT_CONTENT, StandardCharsets.UTF_8);
+        final var requirementsIn = writeFresh(workingDir.resolve(pending.hash() + "-" + ResolvedPythonPackages.REQUIREMENTS_IN), String.join("\n", pending.requirements()) + "\n");
+        final var archiveScript = writeFresh(workingDir.resolve(ARCHIVE_SCRIPT), ARCHIVE_SCRIPT_CONTENT);
         final var archiveName = pending.hash() + "-python-dependencies.tar.gz";
         final var archive = workingDir.resolve(archiveName);
 
@@ -98,7 +101,7 @@ public class PythonRunnerInstaller {
 
             runContext.logger().debug("Installing Python dependencies inside the task runner ({} requirement(s))", pending.requirements().size());
             try {
-                final TaskRunnerResult<?> result = installRunner.run(runContext.cloneForPlugin(installRunner), installCommands, List.of(archiveName));
+                final var result = installRunner.run(runContext.cloneForPlugin(installRunner), installCommands, List.of(archiveName));
                 if (result.getExitCode() != 0) {
                     throw installFailed(result.getExitCode(), logs);
                 }
@@ -106,17 +109,13 @@ public class PythonRunnerInstaller {
                 throw installFailed(e.getExitCode(), logs);
             }
 
-            if (!Files.isRegularFile(archive)) {
-                throw new KestraRuntimeException(
-                    "Installing Python dependencies inside the task runner finished but did not return the packages archive. "
-                        + "The task runner must hand back the files listed in `filesToDownload`."
-                );
-            }
+            requireRegularFile(archive);
             return archive;
         } catch (Exception e) {
             Files.deleteIfExists(archive);
             throw e;
         } finally {
+            onInstallRunner.accept(null);
             Files.deleteIfExists(requirementsIn);
             Files.deleteIfExists(archiveScript);
         }
@@ -126,11 +125,38 @@ public class PythonRunnerInstaller {
     static TaskRunner<?> copy(final TaskRunner<?> runner) throws IOException {
         final var mapper = JacksonMapper.ofJson();
         final var tree = mapper.valueToTree(runner);
-        // The install run must not leave a container or pod that the main run could resume.
-        if (tree instanceof ObjectNode node && node.has("delete")) {
-            node.put("delete", true);
+        if (tree instanceof ObjectNode node) {
+            // The install run must not leave a container or pod that the main run could resume.
+            if (node.has("delete")) {
+                node.put("delete", true);
+            }
+            // Both runs share the same labels: the install run must not attach to the container of the main run either.
+            // A default value is absent from the tree, so the property is looked up on the class.
+            if (hasProperty(mapper, runner.getClass(), "resume")) {
+                node.put("resume", false);
+            }
         }
         return mapper.treeToValue(tree, runner.getClass());
+    }
+
+    private static boolean hasProperty(final ObjectMapper mapper, final Class<?> type, final String name) {
+        return mapper.getSerializationConfig().introspect(mapper.constructType(type)).findProperties().stream()
+            .anyMatch(property -> property.getName().equals(name));
+    }
+
+    // With a mounted working directory the install could leave anything at this path
+    static void requireRegularFile(final Path archive) {
+        if (!Files.isRegularFile(archive, LinkOption.NOFOLLOW_LINKS)) {
+            throw new KestraRuntimeException(
+                "The task runner did not return the installed Python packages. Check that the task runner supports output files."
+            );
+        }
+    }
+
+    // Replaces whatever is at the path, without following links, so the file is always created by the worker.
+    private static Path writeFresh(final Path path, final String content) throws IOException {
+        Files.deleteIfExists(path);
+        return Files.writeString(path, content, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, LinkOption.NOFOLLOW_LINKS);
     }
 
     private KestraRuntimeException installFailed(final int exitCode, final InstallLogConsumer logs) {

@@ -1,21 +1,36 @@
 package io.kestra.plugin.scripts.python.internals;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
+import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedConstruction;
 import org.mockito.Mockito;
 
+import io.kestra.core.exceptions.KestraRuntimeException;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.runners.TargetOS;
+import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
+import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.core.runner.Process;
 import io.kestra.plugin.scripts.exec.scripts.models.RunnerType;
 import io.kestra.plugin.scripts.exec.scripts.runners.CommandsWrapper;
@@ -26,11 +41,15 @@ import jakarta.inject.Inject;
 
 import static io.kestra.core.utils.TestsUtils.mockRunContext;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.sameInstance;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -87,8 +106,9 @@ class PythonRunnerInstallTest {
 
     @Test
     void shouldSeparateWorkerAndRunnerCacheEntries() {
-        assertThat(PythonEnvironmentManager.cacheKey("a.Script", true), is(not(PythonEnvironmentManager.cacheKey("a.Script", false))));
-        assertThat(PythonEnvironmentManager.cacheKey("a.Script", true), containsString("-v1-"));
+        assertThat(PythonEnvironmentManager.cacheKey("a.Script", true, "python:3.12-slim"), is(not(PythonEnvironmentManager.cacheKey("a.Script", false, null))));
+        assertThat(PythonEnvironmentManager.cacheKey("a.Script", true, "python:3.12-slim"), containsString("-v1-"));
+        assertThat(PythonEnvironmentManager.cacheKey("a.Script", true, "python:3.12-slim"), is(not(PythonEnvironmentManager.cacheKey("a.Script", true, "python:3.12-alpine"))));
     }
 
     @Test
@@ -160,14 +180,14 @@ class PythonRunnerInstallTest {
 
         var copy = (Docker) PythonRunnerInstaller.copy(docker);
 
-        assertThat(copy, is(not(org.hamcrest.Matchers.sameInstance(docker))));
+        assertThat(copy, is(not(sameInstance(docker))));
         assertThat(runContext.render(copy.getDelete()).as(Boolean.class).orElseThrow(), is(true));
         assertThat(runContext.render(docker.getDelete()).as(Boolean.class).orElseThrow(), is(false));
 
         var process = Process.builder().type(Process.class.getName()).build();
         var processCopy = PythonRunnerInstaller.copy(process);
-        var mapper = io.kestra.core.serializers.JacksonMapper.ofJson();
-        assertThat(mapper.valueToTree(processCopy), org.hamcrest.Matchers.equalTo(mapper.valueToTree(process)));
+        var mapper = JacksonMapper.ofJson();
+        assertThat(mapper.valueToTree(processCopy), equalTo(mapper.valueToTree(process)));
         assertThat(mapper.valueToTree(processCopy).has("delete"), is(false));
     }
 
@@ -194,7 +214,7 @@ class PythonRunnerInstallTest {
             .build();
         var runContext = mockRunContext(runContextFactory, task, Map.of());
 
-        var e = org.junit.jupiter.api.Assertions.assertThrows(Exception.class, () -> task.run(runContext));
+        var e = assertThrows(Exception.class, () -> task.run(runContext));
 
         assertThat(e.getMessage(), containsString("inside the task runner failed"));
     }
@@ -211,37 +231,148 @@ class PythonRunnerInstallTest {
     }
 
     @Test
-    void shouldRestoreAnArchiveWithoutLinksOrEscapingEntries() throws Exception {
-        var task = task().build();
-        var runContext = mockRunContext(runContextFactory, task, Map.of());
-        var bytes = new java.io.ByteArrayOutputStream();
-        try (var tar = new org.apache.commons.compress.archivers.tar.TarArchiveOutputStream(new org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream(bytes))) {
-            tar.setLongFileMode(org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.LONGFILE_POSIX);
-            putFile(tar, "requirements.txt", "six==1.16.0\n");
-            putFile(tar, "pkg/mod.py", "X = 1\n");
-            putFile(tar, "../escaped.txt", "no");
-            var link = new org.apache.commons.compress.archivers.tar.TarArchiveEntry("pkg/link", org.apache.commons.compress.archivers.tar.TarArchiveEntry.LF_SYMLINK);
-            link.setLinkName("/etc/passwd");
-            tar.putArchiveEntry(link);
-            tar.closeArchiveEntry();
-        }
+    void shouldRestoreOnlyRegularEntriesInsideTheLibDir() throws Exception {
+        var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
+        var workingDir = runContext.workingDir().path();
+        var archive = archive(
+            file("requirements.txt", "six==1.16.0\n"),
+            file("pkg/mod.py", "X = 1\n"),
+            file("../outside.txt", "no"),
+            link("pkg/link", "/tmp/some-target")
+        );
 
-        var resolver = new PythonDependenciesResolver(runContext.logger(), runContext.workingDir(), runContext.workingDir().path().getParent(), PackageManagerType.PIP);
-        var packages = resolver.getPythonLibs("3.13", "abc", new java.io.ByteArrayInputStream(bytes.toByteArray()));
+        var packages = resolver(runContext).getPythonLibs("3.13", "abc", new ByteArrayInputStream(archive));
 
         assertThat(Files.readString(packages.path().resolve("pkg/mod.py")), is("X = 1\n"));
-        assertThat(Files.exists(packages.path().resolve("pkg/link"), java.nio.file.LinkOption.NOFOLLOW_LINKS), is(false));
-        assertThat(Files.exists(runContext.workingDir().path().resolve("../escaped.txt").normalize()), is(false));
+        assertThat(Files.exists(packages.path().resolve("pkg/link"), LinkOption.NOFOLLOW_LINKS), is(false));
+        // "../outside.txt" would be written next to the packages directory if the entry was not skipped
+        assertThat(Files.exists(workingDir.resolve("outside.txt")), is(false));
         assertThat(packages.packagesToString(), is("six==1.16.0"));
     }
 
-    private static void putFile(org.apache.commons.compress.archivers.tar.TarArchiveOutputStream tar, String name, String content) throws Exception {
-        var entry = new org.apache.commons.compress.archivers.tar.TarArchiveEntry(name);
-        var data = content.getBytes(StandardCharsets.UTF_8);
-        entry.setSize(data.length);
-        tar.putArchiveEntry(entry);
-        tar.write(data);
-        tar.closeArchiveEntry();
+    @Test
+    void shouldNotWriteThroughLinksAlreadyInTheWorkingDirectory() throws Exception {
+        var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
+        var workingDir = runContext.workingDir().path();
+        var outside = Files.createTempDirectory("python-restore-outside");
+        var outsideLock = Files.writeString(outside.resolve("lock.txt"), "untouched");
+        // a link as the packages directory, a link as a sub-directory of it, and a link as the lock file
+        var libDir = workingDir.resolve(".kestra_additional_python_lib");
+        Files.createSymbolicLink(libDir, outside);
+        Files.createSymbolicLink(workingDir.resolve("abc-requirements.txt"), outsideLock);
+        var archive = archive(file("requirements.txt", "six==1.16.0\n"), file("pkg/mod.py", "X = 1\n"));
+
+        var packages = resolver(runContext).getPythonLibs("3.13", "abc", new ByteArrayInputStream(archive));
+
+        assertThat(Files.isSymbolicLink(libDir), is(false));
+        assertThat(Files.readString(packages.path().resolve("pkg/mod.py")), is("X = 1\n"));
+        assertThat(Files.readString(outsideLock), is("untouched"));
+        try (var listing = Files.list(outside)) {
+            assertThat(listing.map(path -> path.getFileName().toString()).toList(), is(List.of("lock.txt")));
+        }
+
+        // a link as a sub-directory of the packages directory
+        var other = Files.createTempDirectory("python-restore-outside");
+        Files.createDirectories(libDir.resolve("pkg").getParent());
+        Files.delete(libDir.resolve("pkg/mod.py"));
+        Files.delete(libDir.resolve("pkg"));
+        Files.createSymbolicLink(libDir.resolve("pkg"), other);
+
+        resolver(runContext).getPythonLibs("3.13", "abc", new ByteArrayInputStream(archive));
+
+        assertThat(Files.isSymbolicLink(libDir.resolve("pkg")), is(false));
+        try (var listing = Files.list(other)) {
+            assertThat(listing.toList().isEmpty(), is(true));
+        }
+    }
+
+    @Test
+    void shouldRejectAnArchiveThatIsALink() throws Exception {
+        var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
+        var target = Files.writeString(Files.createTempFile("python-archive", ".tar.gz"), "x");
+        var link = Files.createSymbolicLink(runContext.workingDir().path().resolve("archive.tar.gz"), target);
+
+        var e = assertThrows(KestraRuntimeException.class, () -> PythonRunnerInstaller.requireRegularFile(link));
+
+        assertThat(e.getMessage(), containsString("did not return the installed Python packages"));
+    }
+
+    @Test
+    void shouldNotPackLinksIntoTheCache() throws Exception {
+        var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
+        var workingDir = runContext.workingDir();
+        var outside = Files.writeString(Files.createTempFile("python-cache-outside", ".txt"), "outside content");
+        var libDir = Files.createDirectories(workingDir.path().resolve(".kestra_additional_python_lib"));
+        Files.writeString(libDir.resolve("mod.py"), "X = 1\n");
+        Files.createSymbolicLink(libDir.resolve("link.py"), outside);
+        var lock = Files.writeString(workingDir.path().resolve("abc-requirements.txt"), "six==1.16.0\n");
+
+        var zipped = new ResolvedPythonPackages(libDir, lock, "abc", "3.13").toZippedArchive(workingDir);
+
+        var names = new ArrayList<String>();
+        try (var tar = new TarArchiveInputStream(new GzipCompressorInputStream(Files.newInputStream(zipped.toPath())))) {
+            TarArchiveEntry entry;
+            while ((entry = tar.getNextEntry()) != null) {
+                names.add(entry.getName());
+            }
+        }
+        assertThat(names, containsInAnyOrder("requirements.txt", "mod.py"));
+    }
+
+    @Test
+    void shouldForceResumeOffOnTheInstallCopyOnlyWhenTheRunnerHasIt() throws Exception {
+        var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
+        var docker = Docker.builder().type(Docker.class.getName()).build();
+
+        var copy = (Docker) PythonRunnerInstaller.copy(docker);
+
+        assertThat(runContext.render(copy.getResume()).as(Boolean.class).orElseThrow(), is(false));
+        assertThat(runContext.render(docker.getResume()).as(Boolean.class).orElseThrow(), is(true));
+        var mapper = JacksonMapper.ofJson();
+        assertThat(mapper.valueToTree(PythonRunnerInstaller.copy(Process.builder().type(Process.class.getName()).build())).has("resume"), is(false));
+    }
+
+    private PythonDependenciesResolver resolver(RunContext runContext) {
+        return new PythonDependenciesResolver(runContext.logger(), runContext.workingDir(), runContext.workingDir().path().getParent(), PackageManagerType.PIP);
+    }
+
+    private static byte[] archive(Consumer<TarArchiveOutputStream>... entries) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        try (var tar = new TarArchiveOutputStream(new GzipCompressorOutputStream(bytes))) {
+            tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
+            for (var entry : entries) {
+                entry.accept(tar);
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    private static Consumer<TarArchiveOutputStream> file(String name, String content) {
+        return tar -> {
+            try {
+                var entry = new TarArchiveEntry(name);
+                var data = content.getBytes(StandardCharsets.UTF_8);
+                entry.setSize(data.length);
+                tar.putArchiveEntry(entry);
+                tar.write(data);
+                tar.closeArchiveEntry();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        };
+    }
+
+    private static Consumer<TarArchiveOutputStream> link(String name, String target) {
+        return tar -> {
+            try {
+                var entry = new TarArchiveEntry(name, TarArchiveEntry.LF_SYMLINK);
+                entry.setLinkName(target);
+                tar.putArchiveEntry(entry);
+                tar.closeArchiveEntry();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        };
     }
 
     private static void writeLocalPackage(Path dir, String marker) throws Exception {

@@ -63,18 +63,22 @@ public interface PythonBasedPlugin extends Plugin {
 
     @Schema(
         title = "Enable Python dependency caching",
-        description = "When enabled, Python dependencies will be cached across task executions. This locks dependency versions and speeds up subsequent runs by avoiding redundant installations. " +
-            "Entries installed on the worker (`Process` runner) and entries installed inside the task runner are cached separately. With a runner other than `Process`, the cache is filled right after a successful install, and a cache hit skips the install run."
+        description = """
+            When enabled, Python dependencies will be cached across task executions. This locks dependency versions and speeds up subsequent runs by avoiding redundant installations. \
+            Entries installed on the worker (`Process` runner) and entries installed inside the task runner are cached separately, and entries installed inside the task runner are also separate per container image. \
+            With a runner other than `Process`, the cache is filled right after a successful install, and a cache hit skips the install run.
+            """
     )
     @PluginProperty(group = "advanced")
     Property<Boolean> getDependencyCacheEnabled();
 
     @Schema(
         title = "Package manager for Python dependencies",
-        description = "Package manager to use for installing Python dependencies. " +
-            "Options: 'UV' (default), 'PIP'. " +
-            "UV automatically falls back to PIP if not available. " +
-            "With a runner other than `Process`, the install runs inside the task runner: `UV` is used when the image provides `uv`, otherwise `pip`, and the image must provide one of them.",
+        description = """
+            Package manager to use for installing Python dependencies. Options: 'UV' (default), 'PIP'. \
+            UV automatically falls back to PIP if not available. \
+            With a runner other than `Process`, the install runs inside the task runner: `UV` is used when the image provides `uv`, otherwise `pip`, and the image must provide one of them.
+            """,
         allowableValues = { "PIP", "UV" }
     )
     @PluginProperty(group = "advanced")

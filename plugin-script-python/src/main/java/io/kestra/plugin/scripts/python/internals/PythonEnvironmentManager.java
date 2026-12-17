@@ -4,22 +4,30 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
+
+import com.fasterxml.jackson.databind.node.TextNode;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.executions.metrics.Timer;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.runners.TaskRunner;
+import io.kestra.core.runners.RunContext;
+import io.kestra.core.serializers.JacksonMapper;
+import io.kestra.plugin.core.runner.Process;
 import io.kestra.plugin.scripts.exec.scripts.runners.CommandsWrapper;
 import io.kestra.plugin.scripts.python.internals.PythonRunnerInstaller.PendingInstall;
-import io.kestra.core.runners.RunContext;
-import io.kestra.plugin.core.runner.Process;
 
 import static io.kestra.plugin.scripts.python.internals.PythonBasedPlugin.DEFAULT_PYTHON_VERSION;
 
@@ -40,6 +48,7 @@ public class PythonEnvironmentManager {
     private final String uvInstallerVersion;
     private final String uvInstallerSha256;
     private boolean installedInRunner;
+    private String cacheImage;
     private Duration installElapsed = Duration.ZERO;
 
     public PythonEnvironmentManager(final RunContext runContext,
@@ -81,6 +90,7 @@ public class PythonEnvironmentManager {
         final boolean resolveInterpreter) throws IllegalVariableEvaluationException, IOException {
         final boolean onWorker = effectiveRunner instanceof Process;
         this.installedInRunner = !onWorker;
+        this.cacheImage = onWorker ? null : imageOf(effectiveRunner, containerImage);
 
         List<String> requirements = new ArrayList<>(runContext.render(plugin.getDependencies()).asList(String.class));
         final var rRequirementsFile = runContext.render(plugin.getRequirementsFile()).as(String.class).orElse(null);
@@ -172,7 +182,7 @@ public class PythonEnvironmentManager {
         final long start = System.currentTimeMillis();
         final var archive = new PythonRunnerInstaller(runContext).install(commands, pending, packageManager, onInstallRunner);
         final ResolvedPythonPackages packages;
-        try (var in = Files.newInputStream(archive)) {
+        try (var in = Files.newInputStream(archive, LinkOption.NOFOLLOW_LINKS)) {
             packages = newResolver().getPythonLibs(pending.version(), pending.hash(), in);
         } finally {
             Files.deleteIfExists(archive);
@@ -214,12 +224,30 @@ public class PythonEnvironmentManager {
     }
 
     private String getCacheKey() {
-        return cacheKey(plugin.getType(), installedInRunner);
+        return cacheKey(plugin.getType(), installedInRunner, cacheImage);
     }
 
-    // Packages built in a runner and on the worker target different interpreters and libc, so they never share an entry.
-    static String cacheKey(final String pluginType, final boolean installedInRunner) {
-        return "python-dependencies-v" + CACHE_FORMAT_VERSION + "-" + (installedInRunner ? "runner" : "worker") + "-" + pluginType;
+    // Packages built in a runner and on the worker target different interpreters and libc, and packages built in an image
+    // target that image: none of them share an entry.
+    static String cacheKey(final String pluginType, final boolean installedInRunner, final String image) {
+        final var location = installedInRunner ? "runner" + (image == null ? "" : "-" + sha256Prefix(image)) : "worker";
+        return "python-dependencies-v" + CACHE_FORMAT_VERSION + "-" + location + "-" + pluginType;
+    }
+
+    private static String sha256Prefix(final String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)), 0, 8);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    // The image of the runner itself wins over the task one, like when the runner starts.
+    private String imageOf(final TaskRunner<?> runner, final Property<String> containerImage) throws IllegalVariableEvaluationException {
+        if (runner != null && JacksonMapper.ofJson().valueToTree(runner).path("image") instanceof TextNode image && !image.asText().isBlank()) {
+            return runContext.render(image.asText());
+        }
+        return runContext.render(containerImage).as(String.class).orElse(null);
     }
 
     private String logAndGetPythonDefaultVersion() {

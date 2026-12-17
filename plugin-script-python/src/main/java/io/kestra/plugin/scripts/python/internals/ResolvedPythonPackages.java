@@ -5,6 +5,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.FileVisitResult;
+import java.nio.file.LinkOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
@@ -48,6 +49,9 @@ public record ResolvedPythonPackages(
 
             // Add requirements.txt first
             Path reqFile = this.lockFile();
+            if (!Files.isRegularFile(reqFile, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("The Python lock file '" + reqFile + "' is not a regular file");
+            }
             TarArchiveEntry reqEntry = new TarArchiveEntry(reqFile.toFile(), REQUIREMENTS_TXT);
             taos.putArchiveEntry(reqEntry);
             Files.copy(reqFile, taos);
@@ -57,6 +61,10 @@ public record ResolvedPythonPackages(
             Files.walkFileTree(this.path(), new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                    // Links and special files are never packed: only regular files are copied into the cache
+                    if (!attrs.isRegularFile()) {
+                        return FileVisitResult.CONTINUE;
+                    }
                     Path relativePath = path().relativize(file);
                     String entryName = relativePath.toString().replace("\\", "/");
                     TarArchiveEntry tarEntry = new TarArchiveEntry(file.toFile(), entryName);
