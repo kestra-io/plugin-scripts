@@ -14,8 +14,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import com.google.common.collect.ImmutableMap;
 import com.google.common.io.CharStreams;
@@ -23,22 +21,18 @@ import com.google.common.io.CharStreams;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.executions.LogEntry;
 import io.kestra.core.models.property.Property;
-import io.kestra.core.queues.QueueFactoryInterface;
-import io.kestra.core.queues.QueueInterface;
+import io.kestra.core.queues.DispatchQueueInterface;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.storages.StorageInterface;
 import io.kestra.core.tenant.TenantService;
 import io.kestra.core.utils.TestsUtils;
 import io.kestra.plugin.core.runner.Process;
-import io.kestra.plugin.scripts.exec.scripts.models.DockerOptions;
 import io.kestra.plugin.scripts.exec.scripts.models.ScriptOutput;
 import io.kestra.plugin.scripts.runner.docker.Docker;
 
 import groovy.lang.GroovyShell;
 import jakarta.inject.Inject;
-import jakarta.inject.Named;
-import reactor.core.publisher.Flux;
 
 import static io.kestra.plugin.scripts.groovy.GroovyTestImages.buildNonRootTestImage;
 import static io.kestra.plugin.scripts.groovy.GroovyTestImages.removeTestImage;
@@ -57,8 +51,7 @@ public class ScriptTest {
     StorageInterface storageInterface;
 
     @Inject
-    @Named(QueueFactoryInterface.WORKERTASKLOG_NAMED)
-    private QueueInterface<LogEntry> logQueue;
+    private DispatchQueueInterface<LogEntry> logQueue;
 
     private final String nonRootImage = "kestra-test/groovy-script-non-root:" + UUID.randomUUID();
     private RunContext imageRunContext;
@@ -79,7 +72,7 @@ public class ScriptTest {
     @Test
     void script() throws Exception {
         List<LogEntry> logs = new CopyOnWriteArrayList<>();
-        Flux<LogEntry> receive = TestsUtils.receive(logQueue, l -> logs.add(l.getLeft()));
+        logQueue.addListener(logs::add);
 
         var groovyScript = Script.builder()
             .id("groovy-script-" + UUID.randomUUID())
@@ -94,24 +87,21 @@ public class ScriptTest {
         assertThat(run.getExitCode(), is(0));
 
         TestsUtils.awaitLog(logs, log -> log.getMessage() != null && log.getMessage().contains("Kestra is amazing!"));
-        receive.blockLast();
         assertThat(List.copyOf(logs).stream().anyMatch(log -> log.getMessage() != null && log.getMessage().contains("Kestra is amazing!")), is(true));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = { false, true })
-    void outputFilesOnNonRootImage(boolean legacyDocker) throws Exception {
-        runOnNonRootImage(legacyDocker, null, "0:0");
+    @Test
+    void outputFilesOnNonRootImage() throws Exception {
+        runOnNonRootImage(null, "0:0");
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = { false, true })
-    void preservesExplicitDockerUser(boolean legacyDocker) throws Exception {
+    @Test
+    void preservesExplicitDockerUser() throws Exception {
         // Keep root's access to the mounted script, but use a distinct group to detect an overridden user.
-        runOnNonRootImage(legacyDocker, "root:5000", "0:5000");
+        runOnNonRootImage("root:5000", "0:5000");
     }
 
-    private void runOnNonRootImage(boolean legacyDocker, String user, String expectedIdentity) throws Exception {
+    private void runOnNonRootImage(String user, String expectedIdentity) throws Exception {
         var builder = Script.builder()
             .id("groovy-script-" + UUID.randomUUID())
             .type(Script.class.getName())
@@ -124,17 +114,13 @@ public class ScriptTest {
                 def gid = ['id', '-g'].execute().text.trim()
                 new File('out.txt').text = uid + ':' + gid
                 """));
-        if (legacyDocker) {
-            builder.docker(DockerOptions.builder().image(nonRootImage).user(user).networkMode("none").build());
-        } else {
-            builder.taskRunner(
-                Docker.builder()
-                    .type(Docker.class.getName())
-                    .user(user)
-                    .networkMode("none")
-                    .build()
-            );
-        }
+        builder.taskRunner(
+            Docker.builder()
+                .type(Docker.class.getName())
+                .user(user)
+                .networkMode("none")
+                .build()
+        );
         var script = builder.build();
         RunContext runContext = TestsUtils.mockRunContext(runContextFactory, script, Map.of());
 

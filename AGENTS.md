@@ -15,7 +15,7 @@
 
 ### Architecture
 
-This is a **multi-module** plugin with 20 submodules:
+This is a **multi-module** plugin with 18 submodules:
 
 - `plugin-script`
 - `plugin-script-bun`
@@ -25,9 +25,7 @@ This is a **multi-module** plugin with 20 submodules:
 - `plugin-script-groovy`
 - `plugin-script-jbang`
 - `plugin-script-julia`
-- `plugin-script-jython`
 - `plugin-script-lua`
-- `plugin-script-nashorn`
 - `plugin-script-node`
 - `plugin-script-perl`
 - `plugin-script-php`
@@ -96,11 +94,6 @@ This is a **multi-module** plugin with 20 submodules:
 - `io.kestra.plugin.scripts.julia.Script`
 - `io.kestra.plugin.scripts.julia.ScriptTrigger`
 
-**plugin-script-jython:**
-
-- `io.kestra.plugin.scripts.jython.Eval`
-- `io.kestra.plugin.scripts.jython.FileTransform`
-
 **plugin-script-lua:**
 
 - `io.kestra.plugin.scripts.lua.Commands`
@@ -108,14 +101,8 @@ This is a **multi-module** plugin with 20 submodules:
 - `io.kestra.plugin.scripts.lua.Script`
 - `io.kestra.plugin.scripts.lua.ScriptTrigger`
 
-**plugin-script-nashorn:**
-
-- `io.kestra.plugin.scripts.nashorn.Eval`
-- `io.kestra.plugin.scripts.nashorn.FileTransform`
-
 **plugin-script-node:**
 
-- `io.kestra.core.tasks.scripts.Node`
 - `io.kestra.plugin.scripts.node.Commands`
 - `io.kestra.plugin.scripts.node.CommandsTrigger`
 - `io.kestra.plugin.scripts.node.Script`
@@ -144,7 +131,6 @@ This is a **multi-module** plugin with 20 submodules:
 
 **plugin-script-python:**
 
-- `io.kestra.core.tasks.scripts.Python`
 - `io.kestra.plugin.scripts.python.Commands`
 - `io.kestra.plugin.scripts.python.Script`
 
@@ -162,7 +148,6 @@ This is a **multi-module** plugin with 20 submodules:
 
 **plugin-script-shell:**
 
-- `io.kestra.core.tasks.scripts.Bash`
 - `io.kestra.plugin.scripts.shell.Commands`
 - `io.kestra.plugin.scripts.shell.CommandsTrigger`
 - `io.kestra.plugin.scripts.shell.Script`

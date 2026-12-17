@@ -36,7 +36,7 @@ class CommandsTriggerTest {
             .build();
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue().context());
 
         assertThat(execution.isPresent(), is(true));
 
@@ -58,7 +58,7 @@ class CommandsTriggerTest {
             .build();
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue().context());
 
         assertThat(execution.isPresent(), is(true));
 
@@ -81,13 +81,13 @@ class CommandsTriggerTest {
             .build();
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> first = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> first = trigger.evaluate(context.getKey(), context.getValue().context());
         assertThat("First evaluation should fire", first.isPresent(), is(true));
 
         // The second poll runs on a copy that went through the worker's serialize/deserialize round trip.
         CommandsTrigger nextPoll = JacksonMapper.ofJson().readValue(JacksonMapper.ofJson().writeValueAsString(trigger), CommandsTrigger.class);
         context = TestsUtils.mockTrigger(runContextFactory, nextPoll);
-        Optional<Execution> second = nextPoll.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> second = nextPoll.evaluate(context.getKey(), context.getValue().context());
         assertThat("Edge mode should suppress repeated emission", second.isPresent(), is(false));
     }
 
@@ -102,7 +102,7 @@ class CommandsTriggerTest {
             .build();
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue().context());
 
         assertThat("Regex condition should match", execution.isPresent(), is(true));
 

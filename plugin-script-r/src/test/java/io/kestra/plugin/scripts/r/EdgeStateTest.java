@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
-import io.kestra.core.models.triggers.Trigger;
 import io.kestra.core.models.triggers.TriggerContext;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
@@ -58,7 +57,7 @@ class EdgeStateTest {
     }
 
     private static TriggerContext contextFor(String flowId, String triggerId, String namespace) {
-        return Trigger.builder()
+        return TriggerContext.builder()
             .triggerId(triggerId)
             .flowId(flowId)
             .tenantId(MAIN_TENANT)
@@ -72,7 +71,7 @@ class EdgeStateTest {
         ScriptTrigger original = scriptTrigger("script-edge-" + IdUtils.create());
         var mock = TestsUtils.mockTrigger(runContextFactory, original);
         RunContext runContext = mock.getKey().getRunContext();
-        TriggerContext context = mock.getValue();
+        TriggerContext context = mock.getValue().context();
 
         boolean[] polls = { false, true, true, true, false, false, true };
         boolean[] expected = { false, true, false, false, false, false, true };
@@ -88,7 +87,7 @@ class EdgeStateTest {
         CommandsTrigger original = commandsTrigger("commands-edge-" + IdUtils.create());
         var mock = TestsUtils.mockTrigger(runContextFactory, original);
         RunContext runContext = mock.getKey().getRunContext();
-        TriggerContext context = mock.getValue();
+        TriggerContext context = mock.getValue().context();
 
         boolean[] polls = { false, true, true, true, false, false, true };
         boolean[] expected = { false, true, false, false, false, false, true };
@@ -104,7 +103,7 @@ class EdgeStateTest {
         ScriptTrigger original = scriptTrigger("script-noedge-" + IdUtils.create());
         var mock = TestsUtils.mockTrigger(runContextFactory, original);
         RunContext runContext = mock.getKey().getRunContext();
-        TriggerContext context = mock.getValue();
+        TriggerContext context = mock.getValue().context();
 
         assertThat(original.shouldEmit(runContext, context, false, true), is(true));
         assertThat(original.shouldEmit(runContext, context, false, true), is(true));
@@ -122,7 +121,7 @@ class EdgeStateTest {
         CommandsTrigger original = commandsTrigger("commands-noedge-" + IdUtils.create());
         var mock = TestsUtils.mockTrigger(runContextFactory, original);
         RunContext runContext = mock.getKey().getRunContext();
-        TriggerContext context = mock.getValue();
+        TriggerContext context = mock.getValue().context();
 
         assertThat(original.shouldEmit(runContext, context, false, true), is(true));
         assertThat(original.shouldEmit(runContext, context, false, true), is(true));
