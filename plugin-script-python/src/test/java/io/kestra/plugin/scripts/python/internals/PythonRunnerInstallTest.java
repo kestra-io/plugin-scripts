@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,7 @@ import io.kestra.core.exceptions.KestraRuntimeException;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.runners.TargetOS;
+import io.kestra.core.runners.FilesService;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.serializers.JacksonMapper;
@@ -320,16 +322,76 @@ class PythonRunnerInstallTest {
     }
 
     @Test
-    void shouldForceResumeOffOnTheInstallCopyOnlyWhenTheRunnerHasIt() throws Exception {
+    void shouldKeepResumeOnTheInstallCopy() throws Exception {
         var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
-        var docker = Docker.builder().type(Docker.class.getName()).build();
 
-        var copy = (Docker) PythonRunnerInstaller.copy(docker);
+        var copy = (Docker) PythonRunnerInstaller.copy(Docker.builder().type(Docker.class.getName()).build());
 
-        assertThat(runContext.render(copy.getResume()).as(Boolean.class).orElseThrow(), is(false));
-        assertThat(runContext.render(docker.getResume()).as(Boolean.class).orElseThrow(), is(true));
-        var mapper = JacksonMapper.ofJson();
-        assertThat(mapper.valueToTree(PythonRunnerInstaller.copy(Process.builder().type(Process.class.getName()).build())).has("resume"), is(false));
+        assertThat(runContext.render(copy.getResume()).as(Boolean.class).orElseThrow(), is(true));
+    }
+
+    @Test
+    void shouldRemoveLinksLeftByTheInstallBeforeTheWorkerWritesInTheWorkingDirectory() throws Exception {
+        var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
+        var workingDir = runContext.workingDir();
+        var outsideDir = Files.createTempDirectory("python-install-outside");
+        var outsideFile = Files.writeString(Files.createTempFile("python-install-outside", ".py"), "untouched");
+
+        // the script file name is known before the install, like in Script
+        var script = workingDir.createTempFile(".py");
+        Files.delete(script);
+        Files.createSymbolicLink(script, outsideFile);
+        Files.createSymbolicLink(workingDir.path().resolve("inputs"), outsideDir);
+        Files.createDirectories(workingDir.path().resolve("nested"));
+        Files.createSymbolicLink(workingDir.path().resolve("nested/link"), outsideDir);
+        Files.writeString(workingDir.path().resolve("kept.txt"), "kept");
+
+        PythonDependenciesResolver.removeNonRegularEntries(workingDir.path());
+
+        assertThat(Files.exists(script, LinkOption.NOFOLLOW_LINKS), is(false));
+        assertThat(Files.exists(workingDir.path().resolve("inputs"), LinkOption.NOFOLLOW_LINKS), is(false));
+        assertThat(Files.exists(workingDir.path().resolve("nested/link"), LinkOption.NOFOLLOW_LINKS), is(false));
+        assertThat(Files.readString(workingDir.path().resolve("kept.txt")), is("kept"));
+
+        // what Script and Commands do next
+        FilesService.inputFiles(
+            runContext,
+            Map.of(),
+            Map.of(workingDir.path().relativize(script).toString(), "print('hello')", "inputs/data.txt", "data")
+        );
+
+        assertThat(Files.readString(outsideFile), is("untouched"));
+        try (var listing = Files.list(outsideDir)) {
+            assertThat(listing.toList().isEmpty(), is(true));
+        }
+        assertThat(Files.readString(script), is("print('hello')"));
+    }
+
+    @Test
+    void shouldStopTheRestoreWhenTheArchiveHasTooManyEntries() throws Exception {
+        var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
+        var archive = archive(file("a.py", "1"), file("b.py", "2"));
+
+        var e = assertThrows(IOException.class, () -> resolver(runContext).getPythonLibs("3.13", "abc", new ByteArrayInputStream(archive), 1, 1000));
+
+        assertThat(e.getMessage(), containsString("more than 1 entries"));
+        assertThat(e.getMessage(), containsString("pre-installed"));
+    }
+
+    @Test
+    void shouldStopTheRestoreWhenTheArchiveIsTooLargeOnceExtracted() throws Exception {
+        var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
+        var archive = archive(file("a.py", "0123456789"));
+
+        var e = assertThrows(IOException.class, () -> resolver(runContext).getPythonLibs("3.13", "abc", new ByteArrayInputStream(archive), 10, 5));
+
+        assertThat(e.getMessage(), containsString("larger than 5 bytes"));
+    }
+
+    @Test
+    void shouldSplitTheTimeoutBetweenTheInstallAndTheMainRun() {
+        assertThat(PythonEnvironmentManager.remainingTimeout(Duration.ofMinutes(10), Duration.ofMinutes(4)), is(Duration.ofMinutes(6)));
+        assertThrows(IllegalStateException.class, () -> PythonEnvironmentManager.remainingTimeout(Duration.ofMinutes(1), Duration.ofMinutes(1)));
     }
 
     private PythonDependenciesResolver resolver(RunContext runContext) {

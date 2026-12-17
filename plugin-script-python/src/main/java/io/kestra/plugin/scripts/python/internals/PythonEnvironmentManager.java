@@ -180,7 +180,14 @@ public class PythonEnvironmentManager {
         }
 
         final long start = System.currentTimeMillis();
-        final var archive = new PythonRunnerInstaller(runContext).install(commands, pending, packageManager, onInstallRunner);
+        final Path archive;
+        try {
+            archive = new PythonRunnerInstaller(runContext).install(commands, pending, packageManager, onInstallRunner);
+        } finally {
+            // With a mounted working directory the install run may leave links behind: the worker writes in this
+            // directory next, so only regular files and directories are kept.
+            PythonDependenciesResolver.removeNonRegularEntries(runContext.workingDir().path());
+        }
         final ResolvedPythonPackages packages;
         try (var in = Files.newInputStream(archive, LinkOption.NOFOLLOW_LINKS)) {
             packages = newResolver().getPythonLibs(pending.version(), pending.hash(), in);
@@ -204,11 +211,15 @@ public class PythonEnvironmentManager {
         if (timeout == null || installElapsed.isZero()) {
             return commands;
         }
-        final var remaining = timeout.minus(installElapsed);
+        return commands.withTimeout(remainingTimeout(timeout, installElapsed));
+    }
+
+    static Duration remainingTimeout(final Duration timeout, final Duration elapsed) {
+        final var remaining = timeout.minus(elapsed);
         if (remaining.isNegative() || remaining.isZero()) {
             throw new IllegalStateException("The task timeout (" + timeout + ") was used up by the installation of the Python dependencies. Increase `timeout`.");
         }
-        return commands.withTimeout(remaining);
+        return remaining;
     }
 
     private PythonDependenciesResolver newResolver() {

@@ -5,8 +5,8 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -237,6 +237,11 @@ public class PythonDependenciesResolver {
      * @throws IOException if an error occurred while reading the {@code stream}.
      */
     public ResolvedPythonPackages getPythonLibs(final String version, final String hash, final InputStream stream) throws IOException {
+        return getPythonLibs(version, hash, stream, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_EXTRACTED_BYTES);
+    }
+
+    ResolvedPythonPackages getPythonLibs(final String version, final String hash, final InputStream stream,
+        final int maxEntries, final long maxExtractedBytes) throws IOException {
         final var workingDirPath = workingDir.path();
         final var libDirPath = workingDirPath.resolve(WORKING_DIR_ADDITIONAL_PYTHON_LIB).normalize();
         final var lockFilePath = workingDirPath.resolve(getRequirementTxtFilename(hash)).normalize();
@@ -256,9 +261,9 @@ public class PythonDependenciesResolver {
         ) {
             TarArchiveEntry entry;
             while ((entry = tais.getNextEntry()) != null) {
-                if (++entries > MAX_ARCHIVE_ENTRIES) {
+                if (++entries > maxEntries) {
                     throw new IOException(
-                        "The Python dependencies archive has more than " + MAX_ARCHIVE_ENTRIES + " entries. "
+                        "The Python dependencies archive has more than " + maxEntries + " entries. "
                             + "Reduce the number of dependencies, or use an image with the packages pre-installed."
                     );
                 }
@@ -284,7 +289,7 @@ public class PythonDependenciesResolver {
                 } else {
                     createDirectoriesWithoutLinks(workingDirPath, outputPath.getParent());
                     try (var os = Files.newOutputStream(outputPath, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-                        totalBytes += copyAtMost(tais, os, MAX_ARCHIVE_EXTRACTED_BYTES - totalBytes);
+                        totalBytes += copyAtMost(tais, os, maxExtractedBytes - totalBytes, maxExtractedBytes);
                     }
                     try {
                         final var view = Files.getFileAttributeView(outputPath, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
@@ -329,6 +334,22 @@ public class PythonDependenciesResolver {
         });
     }
 
+    /**
+     * Deletes everything under the root that is neither a regular file nor a directory (links, pipes, sockets, devices).
+     * Links are deleted themselves, never followed. Run after a task runner shared the directory, before the worker writes in it.
+     */
+    static void removeNonRegularEntries(final Path root) throws IOException {
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(final Path file, final BasicFileAttributes attrs) throws IOException {
+                if (!attrs.isRegularFile()) {
+                    Files.delete(file);
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
     // Creates the missing directories one level at a time, and refuses any existing link on the way down from the root.
     private static void createDirectoriesWithoutLinks(final Path root, final Path directory) throws IOException {
         var current = root;
@@ -344,7 +365,7 @@ public class PythonDependenciesResolver {
         }
     }
 
-    private static long copyAtMost(final InputStream in, final OutputStream out, final long limit) throws IOException {
+    private static long copyAtMost(final InputStream in, final OutputStream out, final long limit, final long maxExtractedBytes) throws IOException {
         final var buffer = new byte[8192];
         var copied = 0L;
         int read;
@@ -352,7 +373,7 @@ public class PythonDependenciesResolver {
             copied += read;
             if (copied > limit) {
                 throw new IOException(
-                    "The Python dependencies archive is larger than " + (MAX_ARCHIVE_EXTRACTED_BYTES >> 30) + " GiB once extracted. "
+                    "The Python dependencies archive is larger than " + (maxExtractedBytes >= (1L << 30) ? (maxExtractedBytes >> 30) + " GiB" : maxExtractedBytes + " bytes") + " once extracted. "
                         + "Reduce the size of the dependencies, or use an image with the packages pre-installed."
                 );
             }

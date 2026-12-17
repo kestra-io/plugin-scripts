@@ -12,7 +12,6 @@ import java.util.Deque;
 import java.util.List;
 import java.util.function.Consumer;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import io.kestra.core.exceptions.KestraRuntimeException;
@@ -130,18 +129,8 @@ public class PythonRunnerInstaller {
             if (node.has("delete")) {
                 node.put("delete", true);
             }
-            // Both runs share the same labels: the install run must not attach to the container of the main run either.
-            // A default value is absent from the tree, so the property is looked up on the class.
-            if (hasProperty(mapper, runner.getClass(), "resume")) {
-                node.put("resume", false);
-            }
         }
         return mapper.treeToValue(tree, runner.getClass());
-    }
-
-    private static boolean hasProperty(final ObjectMapper mapper, final Class<?> type, final String name) {
-        return mapper.getSerializationConfig().introspect(mapper.constructType(type)).findProperties().stream()
-            .anyMatch(property -> property.getName().equals(name));
     }
 
     // With a mounted working directory the install could leave anything at this path
