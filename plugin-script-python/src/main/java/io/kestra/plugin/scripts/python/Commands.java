@@ -417,19 +417,22 @@ public class Commands extends AbstractPythonExecScript implements RunnableTask<S
 
         PackageManagerType resolvedPackageManager = runContext.render(this.packageManager).as(PackageManagerType.class).orElse(PackageManagerType.PIP);
         PythonEnvironmentManager pythonEnvironmentManager = new PythonEnvironmentManager(runContext, this, resolvedPackageManager);
-        ResolvedPythonEnvironment pythonEnvironment = pythonEnvironmentManager.setup(containerImage, taskRunner, runner, false);
+        ResolvedPythonEnvironment pythonEnvironment = pythonEnvironmentManager.setup(containerImage, commandsWrapper.getTaskRunner(), false);
 
         Map<String, String> env = new HashMap<>();
         env.put("PYTHONUNBUFFERED", "true");
         env.put("PIP_ROOT_USER_ACTION", "ignore");
         env.put("PIP_DISABLE_PIP_VERSION_CHECK", "1");
 
-        if (pythonEnvironment.packages() != null) {
+        if (pythonEnvironment.packagesPath() != null) {
             // The packages path is absolute on the worker; remap it to the task runner working
             // directory (e.g. /kestra/working-dir for the Kubernetes runner) so the commands find them.
-            Path relativePackagesPath = runContext.workingDir().path().relativize(pythonEnvironment.packages().path());
+            Path relativePackagesPath = runContext.workingDir().path().relativize(pythonEnvironment.packagesPath());
             env.put("PYTHONPATH", commandsWrapper.getTaskRunner().toAbsolutePath(runContext, commandsWrapper, relativePackagesPath.toString(), os));
         }
+
+        pythonEnvironment = pythonEnvironmentManager.installInRunner(pythonEnvironment, commandsWrapper, this::registerInstallRunner);
+        commandsWrapper = pythonEnvironmentManager.withRemainingTimeout(commandsWrapper);
 
         ScriptOutput output = commandsWrapper
             .addEnv(env)
@@ -440,10 +443,7 @@ public class Commands extends AbstractPythonExecScript implements RunnableTask<S
             .withTargetOS(os)
             .run();
 
-        // Cache upload
-        if (pythonEnvironmentManager.isCacheEnabled() && pythonEnvironment.packages() != null && !pythonEnvironment.cached()) {
-            pythonEnvironmentManager.uploadCache(runContext, pythonEnvironment.packages());
-        }
+        pythonEnvironmentManager.uploadCacheAfterRun(pythonEnvironment);
         return output;
     }
 }

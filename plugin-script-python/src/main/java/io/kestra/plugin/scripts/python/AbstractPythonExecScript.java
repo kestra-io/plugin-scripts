@@ -1,8 +1,12 @@
 package io.kestra.plugin.scripts.python;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import io.kestra.core.models.property.Property;
+import io.kestra.core.models.tasks.runners.TaskRunner;
 import io.kestra.plugin.scripts.exec.AbstractExecScript;
 import io.kestra.plugin.scripts.python.internals.PackageManagerType;
 import io.kestra.plugin.scripts.python.internals.PythonBasedPlugin;
@@ -11,8 +15,10 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 import io.kestra.core.models.annotations.PluginProperty;
 
@@ -49,4 +55,23 @@ public abstract class AbstractPythonExecScript extends AbstractExecScript implem
     protected Property<String> uvInstallerVersion;
 
     protected Property<String> uvInstallerSha256;
+
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private final AtomicReference<TaskRunner<?>> installRunner = new AtomicReference<>();
+
+    protected void registerInstallRunner(final TaskRunner<?> runner) {
+        installRunner.set(runner);
+    }
+
+    @Override
+    public void kill() {
+        super.kill();
+        final var runner = installRunner.get();
+        if (runner != null) {
+            runner.kill();
+        }
+    }
 }

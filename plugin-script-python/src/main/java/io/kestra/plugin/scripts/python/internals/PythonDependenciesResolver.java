@@ -37,7 +37,11 @@ public class PythonDependenciesResolver {
 
     private static final String HOME_ENV = resolveHomeDirectory(System::getenv);
     private static final String PATH_ENV = System.getenv("PATH");
-    private static final String WORKING_DIR_ADDITIONAL_PYTHON_LIB = ".kestra_additional_python_lib";
+    static final String WORKING_DIR_ADDITIONAL_PYTHON_LIB = ".kestra_additional_python_lib";
+
+    // Bounds the extraction of an archive built outside the worker.
+    static final int MAX_ARCHIVE_ENTRIES = 500_000;
+    static final long MAX_ARCHIVE_EXTRACTED_BYTES = 16L * 1024 * 1024 * 1024;
 
     /**
      * Resolves the user home directory in an OS-independent way.
@@ -229,6 +233,9 @@ public class PythonDependenciesResolver {
      */
     public ResolvedPythonPackages getPythonLibs(final String version, final String hash, final InputStream stream) throws IOException {
         final Path workingDirPath = workingDir.path();
+        final Path libDirPath = workingDirPath.resolve(WORKING_DIR_ADDITIONAL_PYTHON_LIB).normalize();
+        long totalBytes = 0;
+        int entries = 0;
 
         try (
             GzipCompressorInputStream gzis = new GzipCompressorInputStream(stream);
@@ -236,17 +243,28 @@ public class PythonDependenciesResolver {
         ) {
             TarArchiveEntry entry;
             while ((entry = tais.getNextEntry()) != null) {
+                if (++entries > MAX_ARCHIVE_ENTRIES) {
+                    throw new IOException("Python dependencies archive has more than " + MAX_ARCHIVE_ENTRIES + " entries");
+                }
+
                 String entryName = entry.getName();
                 Path outputPath;
+                boolean lockFile = entryName.equals(ResolvedPythonPackages.REQUIREMENTS_TXT);
 
-                if (entryName.equals(ResolvedPythonPackages.REQUIREMENTS_TXT)) {
+                if (lockFile) {
                     outputPath = workingDirPath.resolve(getRequirementTxtFilename(hash)).normalize();
                 } else {
-                    outputPath = workingDirPath.resolve(WORKING_DIR_ADDITIONAL_PYTHON_LIB).resolve(entryName).normalize();
+                    outputPath = libDirPath.resolve(entryName).normalize();
+                }
+
+                // Only regular files and directories are restored, never links
+                if (entry.isSymbolicLink() || entry.isLink() || entry.isCharacterDevice() || entry.isBlockDevice() || entry.isFIFO()) {
+                    logger.trace("Skipping non-regular entry '{}'", entryName);
+                    continue;
                 }
 
                 // Prevent tar-slip vulnerability
-                if (!outputPath.startsWith(workingDirPath)) {
+                if (!(lockFile ? outputPath.startsWith(workingDirPath) : outputPath.startsWith(libDirPath))) {
                     logger.trace("Skipping entry '{}'", entryName);
                     continue;
                 }
@@ -256,7 +274,7 @@ public class PythonDependenciesResolver {
                 } else {
                     Files.createDirectories(outputPath.getParent());
                     try (OutputStream os = Files.newOutputStream(outputPath)) {
-                        tais.transferTo(os);
+                        totalBytes += copyAtMost(tais, os, MAX_ARCHIVE_EXTRACTED_BYTES - totalBytes);
                     }
                     try {
                         Files.setPosixFilePermissions(outputPath, UnixModeToPosixFilePermissions.toPosixPermissions(entry.getMode()));
@@ -273,6 +291,20 @@ public class PythonDependenciesResolver {
             hash,
             version
         );
+    }
+
+    private static long copyAtMost(final InputStream in, final OutputStream out, final long limit) throws IOException {
+        final byte[] buffer = new byte[8192];
+        long copied = 0;
+        int read;
+        while ((read = in.read(buffer)) != -1) {
+            copied += read;
+            if (copied > limit) {
+                throw new IOException("Python dependencies archive is larger than " + MAX_ARCHIVE_EXTRACTED_BYTES + " bytes once extracted");
+            }
+            out.write(buffer, 0, read);
+        }
+        return copied;
     }
 
     protected static String getRequirementTxtFilename(String hash) {

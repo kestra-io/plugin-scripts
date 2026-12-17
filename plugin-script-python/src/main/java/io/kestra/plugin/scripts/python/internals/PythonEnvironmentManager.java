@@ -4,19 +4,22 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.executions.metrics.Timer;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.runners.TaskRunner;
+import io.kestra.plugin.scripts.exec.scripts.runners.CommandsWrapper;
+import io.kestra.plugin.scripts.python.internals.PythonRunnerInstaller.PendingInstall;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.core.runner.Process;
-import io.kestra.plugin.scripts.exec.scripts.models.RunnerType;
 
 import static io.kestra.plugin.scripts.python.internals.PythonBasedPlugin.DEFAULT_PYTHON_VERSION;
 
@@ -24,8 +27,9 @@ public class PythonEnvironmentManager {
 
     /**
      * 0: TAR+GZIP
+     * 1: the install location (worker or task runner) is part of the key
      */
-    private static final int CACHE_FORMAT_VERSION = 0; // Increment the value when changing the cache format to avoid cache restoration error
+    private static final int CACHE_FORMAT_VERSION = 1; // Increment the value when changing the cache format to avoid cache restoration error
 
     private final PythonBasedPlugin plugin;
     private final RunContext runContext;
@@ -35,6 +39,8 @@ public class PythonEnvironmentManager {
     private final boolean uvAutoInstallEnabled;
     private final String uvInstallerVersion;
     private final String uvInstallerSha256;
+    private boolean installedInRunner;
+    private Duration installElapsed = Duration.ZERO;
 
     public PythonEnvironmentManager(final RunContext runContext,
         final PythonBasedPlugin plugin) throws IllegalVariableEvaluationException {
@@ -58,44 +64,45 @@ public class PythonEnvironmentManager {
         this.uvInstallerSha256 = runContext.render(this.plugin.getUvInstallerSha256()).as(String.class).orElse(PythonDependenciesResolver.DEFAULT_UV_INSTALLER_SHA256);
     }
 
-    public ResolvedPythonEnvironment setup(final Property<String> containerImage, final TaskRunner<?> taskRunner, final RunnerType runnerType)
+    public ResolvedPythonEnvironment setup(final Property<String> containerImage, final TaskRunner<?> effectiveRunner)
         throws IllegalVariableEvaluationException, IOException {
-        return setup(containerImage, taskRunner, runnerType, true);
+        return setup(containerImage, effectiveRunner, true);
     }
 
     /**
+     * Resolves the dependencies from the cache, or installs them on the worker for the Process runner.
+     * For any other runner nothing is started on the worker: on a cache miss, the result carries a
+     * {@link PendingInstall} to run with {@link #installInRunner}.
+     *
+     * @param effectiveRunner the runner the script will run on, as returned by {@link CommandsWrapper#getTaskRunner()}.
      * @param resolveInterpreter whether to resolve the interpreter; when {@code false}, the returned interpreter is {@code null}.
      */
-    public ResolvedPythonEnvironment setup(final Property<String> containerImage, final TaskRunner<?> taskRunner, final RunnerType runnerType,
+    public ResolvedPythonEnvironment setup(final Property<String> containerImage, final TaskRunner<?> effectiveRunner,
         final boolean resolveInterpreter) throws IllegalVariableEvaluationException, IOException {
+        final boolean onWorker = effectiveRunner instanceof Process;
+        this.installedInRunner = !onWorker;
+
         List<String> requirements = new ArrayList<>(runContext.render(plugin.getDependencies()).asList(String.class));
         final var rRequirementsFile = runContext.render(plugin.getRequirementsFile()).as(String.class).orElse(null);
         if (rRequirementsFile != null) {
             requirements.addAll(RequirementsFileParser.parse(new RequirementsFileLoader(runContext).load(rRequirementsFile)));
         }
 
-        final Path localCacheDir = getLocalCacheDir();
-
-        final PythonDependenciesResolver resolver = new PythonDependenciesResolver(
-            runContext.logger(),
-            runContext.workingDir(),
-            localCacheDir,
-            packageManager,
-            uvInstallerVersion,
-            uvInstallerSha256,
-            uvAutoInstallEnabled
-        );
+        final PythonDependenciesResolver resolver = newResolver();
 
         // Probing the local Python spawns several processes, so only do it when the version is used.
         final boolean needsTargetPythonVersion = pythonVersion != null || !requirements.isEmpty();
-        final String targetPythonVersion = needsTargetPythonVersion
-            ? getTargetPythonVersion(containerImage, taskRunner, runnerType)
-                .or(resolver::findLocalPythonVersion)
-                .orElseGet(this::logAndGetPythonDefaultVersion)
-            : null;
+        String targetPythonVersion = null;
+        if (needsTargetPythonVersion) {
+            final var declared = getTargetPythonVersion(containerImage, onWorker);
+            targetPythonVersion = onWorker
+                ? declared.or(resolver::findLocalPythonVersion).orElseGet(this::logAndGetPythonDefaultVersion)
+                : declared.orElseGet(this::logAndGetPythonDefaultVersion);
+        }
 
         boolean cached = false;
         ResolvedPythonPackages resolvedPythonPackages = null;
+        PendingInstall pendingInstall = null;
         if (!requirements.isEmpty()) {
             final String hash = resolver.getRequirementsHashKey(targetPythonVersion, requirements);
             final long metricCacheDownloadStart = System.currentTimeMillis();
@@ -112,17 +119,28 @@ public class PythonEnvironmentManager {
                 if (isDependencyCacheEnabled) {
                     runContext.logger().debug("Could not find python dependencies cache for key: {}", hash);
                 }
-                resolvedPythonPackages = resolver.getPythonLibs(targetPythonVersion, hash, requirements);
+                if (onWorker) {
+                    resolvedPythonPackages = resolver.getPythonLibs(targetPythonVersion, hash, requirements);
+                } else {
+                    pendingInstall = new PendingInstall(
+                        List.copyOf(requirements),
+                        hash,
+                        targetPythonVersion,
+                        runContext.workingDir().path().resolve(PythonDependenciesResolver.WORKING_DIR_ADDITIONAL_PYTHON_LIB)
+                    );
+                }
             }
-            runContext.logger().debug("Installed dependencies: {}", resolvedPythonPackages.packagesToString());
+            if (resolvedPythonPackages != null) {
+                runContext.logger().debug("Installed dependencies: {}", resolvedPythonPackages.packagesToString());
+            }
         }
 
         if (!resolveInterpreter) {
-            return new ResolvedPythonEnvironment(cached, resolvedPythonPackages, null);
+            return new ResolvedPythonEnvironment(cached, resolvedPythonPackages, null, pendingInstall);
         }
 
         String pythonInterpreter = "python";
-        if (taskRunner instanceof Process || RunnerType.PROCESS.equals(runnerType)) {
+        if (onWorker) {
             // The Process runner executes commands directly on the worker host, which may only ship
             // 'python3' (Debian/Ubuntu, the standard Kestra worker image) and not the bare 'python'
             // literal. Key this on whether dependencies were actually installed, not just on whether
@@ -137,11 +155,71 @@ public class PythonEnvironmentManager {
                 : PackageManagerType.PIP.getPythonPath(resolver, null);
         }
 
-        return new ResolvedPythonEnvironment(cached, resolvedPythonPackages, pythonInterpreter);
+        return new ResolvedPythonEnvironment(cached, resolvedPythonPackages, pythonInterpreter, pendingInstall);
+    }
+
+    /**
+     * Runs the pending install in the task runner of the given commands, restores the packages on the worker
+     * and fills the cache right away. Does nothing when there is nothing to install.
+     */
+    public ResolvedPythonEnvironment installInRunner(final ResolvedPythonEnvironment environment, final CommandsWrapper commands,
+        final Consumer<TaskRunner<?>> onInstallRunner) throws Exception {
+        final var pending = environment.pendingInstall();
+        if (pending == null) {
+            return environment;
+        }
+
+        final long start = System.currentTimeMillis();
+        final var archive = new PythonRunnerInstaller(runContext).install(commands, pending, packageManager, onInstallRunner);
+        final ResolvedPythonPackages packages;
+        try (var in = Files.newInputStream(archive)) {
+            packages = newResolver().getPythonLibs(pending.version(), pending.hash(), in);
+        } finally {
+            Files.deleteIfExists(archive);
+        }
+        installElapsed = Duration.ofMillis(System.currentTimeMillis() - start);
+        runContext.logger().debug("Installed dependencies: {}", packages.packagesToString());
+
+        if (isDependencyCacheEnabled) {
+            uploadCache(runContext, packages);
+        }
+        return new ResolvedPythonEnvironment(false, packages, environment.interpreter(), null);
+    }
+
+    /**
+     * The task timeout covers the install run and the main run together: the main run gets what is left.
+     */
+    public CommandsWrapper withRemainingTimeout(final CommandsWrapper commands) {
+        final var timeout = commands.getTimeout();
+        if (timeout == null || installElapsed.isZero()) {
+            return commands;
+        }
+        final var remaining = timeout.minus(installElapsed);
+        if (remaining.isNegative() || remaining.isZero()) {
+            throw new IllegalStateException("The task timeout (" + timeout + ") was used up by the installation of the Python dependencies. Increase `timeout`.");
+        }
+        return commands.withTimeout(remaining);
+    }
+
+    private PythonDependenciesResolver newResolver() {
+        return new PythonDependenciesResolver(
+            runContext.logger(),
+            runContext.workingDir(),
+            getLocalCacheDir(),
+            packageManager,
+            uvInstallerVersion,
+            uvInstallerSha256,
+            uvAutoInstallEnabled
+        );
     }
 
     private String getCacheKey() {
-        return "python-dependencies-v" + CACHE_FORMAT_VERSION + "-" + plugin.getType();
+        return cacheKey(plugin.getType(), installedInRunner);
+    }
+
+    // Packages built in a runner and on the worker target different interpreters and libc, so they never share an entry.
+    static String cacheKey(final String pluginType, final boolean installedInRunner) {
+        return "python-dependencies-v" + CACHE_FORMAT_VERSION + "-" + (installedInRunner ? "runner" : "worker") + "-" + pluginType;
     }
 
     private String logAndGetPythonDefaultVersion() {
@@ -170,6 +248,16 @@ public class PythonEnvironmentManager {
         return isDependencyCacheEnabled;
     }
 
+    /**
+     * Fills the cache once the script succeeded, for packages installed on the worker. Packages installed in the
+     * runner are uploaded right after the install.
+     */
+    public void uploadCacheAfterRun(final ResolvedPythonEnvironment environment) {
+        if (isDependencyCacheEnabled && environment.packages() != null && !environment.cached() && !installedInRunner) {
+            uploadCache(runContext, environment.packages());
+        }
+    }
+
     public void uploadCache(final RunContext runContext, final ResolvedPythonPackages resolvedPythonPackages) {
         try {
             final long start = System.currentTimeMillis();
@@ -183,12 +271,12 @@ public class PythonEnvironmentManager {
         }
     }
 
-    private Optional<String> getTargetPythonVersion(final Property<String> containerImage, final TaskRunner<?> taskRunner, final RunnerType runnerType)
+    private Optional<String> getTargetPythonVersion(final Property<String> containerImage, final boolean onWorker)
         throws IllegalVariableEvaluationException {
         String pyVersion = null;
         if (pythonVersion != null) {
             pyVersion = pythonVersion;
-        } else if (!(taskRunner instanceof Process || RunnerType.PROCESS.equals(runnerType))) {
+        } else if (!onWorker) {
             String container = runContext.render(containerImage).as(String.class).orElse(null);
             pyVersion = PythonVersionParser.parsePyVersionFromDockerImage(container)
                 .filter(PythonEnvironmentManager::looksLikePythonVersion)
@@ -221,10 +309,26 @@ public class PythonEnvironmentManager {
      * @param cached whether the python packages was resolved from cache.
      * @param packages the python packages
      * @param interpreter the python interpreter, {@code null} when setup was asked not to resolve one.
+     * @param pendingInstall the install still to run in the task runner, {@code null} when there is none.
      */
     public record ResolvedPythonEnvironment(
         boolean cached,
         ResolvedPythonPackages packages,
-        String interpreter) {
+        String interpreter,
+        PendingInstall pendingInstall) {
+
+        public ResolvedPythonEnvironment(boolean cached, ResolvedPythonPackages packages, String interpreter) {
+            this(cached, packages, interpreter, null);
+        }
+
+        /**
+         * @return where the packages are, or will be once installed; {@code null} without dependencies.
+         */
+        public Path packagesPath() {
+            if (packages != null) {
+                return packages.path();
+            }
+            return pendingInstall != null ? pendingInstall.libDir() : null;
+        }
     }
 }
