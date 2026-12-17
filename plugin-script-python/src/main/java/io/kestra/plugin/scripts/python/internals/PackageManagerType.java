@@ -32,7 +32,7 @@ public enum PackageManagerType {
             Path req = resolver.workingDir.createFile(resolver.getRequirementTxtFilename(hash));
 
             try {
-                resolver.execCommandAndGetStdOut(
+                PythonDependenciesResolver.requireSuccess(resolver.execCommandAndGetStdOut(
                     List.of(
                         resolver.getUvCmd(), "pip", "compile",
                         "--quiet",
@@ -45,7 +45,7 @@ public enum PackageManagerType {
                         "--cache-dir", resolver.getUvCacheDir(),
                         in.toString()
                     )
-                );
+                ), "uv pip compile");
             } catch (IOException | InterruptedException e) {
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
@@ -55,7 +55,7 @@ public enum PackageManagerType {
 
             resolver.logger.debug("Installing packages with uv");
             try {
-                resolver.execCommandAndGetStdOut(
+                PythonDependenciesResolver.requireSuccess(resolver.execCommandAndGetStdOut(
                     List.of(
                         resolver.getUvCmd(), "pip", "install",
                         "--quiet",
@@ -69,7 +69,7 @@ public enum PackageManagerType {
                         "--python", pythonPath,
                         "--cache-dir", resolver.getUvCacheDir()
                     )
-                );
+                ), "uv pip install");
             } catch (IOException | InterruptedException e) {
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
@@ -145,7 +145,7 @@ public enum PackageManagerType {
 
             resolver.logger.debug("Installing packages with pip");
             try {
-                resolver.execCommandAndGetStdOut(
+                PythonDependenciesResolver.requireSuccess(resolver.execCommandAndGetStdOut(
                     List.of(
                         pythonPath, "-m", "pip", "install",
                         "--quiet",
@@ -153,7 +153,7 @@ public enum PackageManagerType {
                         "--target=" + pythonLibDir,
                         "--requirement=" + req
                     )
-                );
+                ), "pip install");
             } catch (IOException | InterruptedException e) {
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();

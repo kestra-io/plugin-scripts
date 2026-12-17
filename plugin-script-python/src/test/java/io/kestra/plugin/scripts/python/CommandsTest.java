@@ -2,15 +2,19 @@ package io.kestra.plugin.scripts.python;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import com.google.common.collect.ImmutableMap;
 
+import io.kestra.core.exceptions.KestraRuntimeException;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.executions.LogEntry;
 import io.kestra.core.models.property.Property;
@@ -29,7 +33,9 @@ import jakarta.inject.Named;
 import reactor.core.publisher.Flux;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @KestraTest
 class CommandsTest {
@@ -148,5 +154,112 @@ class CommandsTest {
         receive.blockLast();
 
         assertThat(logs.stream().anyMatch(log -> log.getMessage() != null && log.getMessage().contains("backward compatibility works")), is(true));
+    }
+
+    @Test
+    void requirementsFileFromNamespaceFile() throws Exception {
+        var name = "requirements-" + UUID.randomUUID() + ".txt";
+        var task = Commands.builder()
+            .id("python-commands-" + UUID.randomUUID())
+            .type(Commands.class.getName())
+            .requirementsFile(Property.ofValue(name))
+            .commands(Property.ofValue(List.of("python -c \"import six; print('six ok')\"")))
+            .build();
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of());
+        runContext.storage().namespace().putFile(Path.of(name), IOUtils.toInputStream("six\n", StandardCharsets.UTF_8));
+
+        var run = task.run(runContext);
+
+        assertThat(run.getExitCode(), is(0));
+        assertThat(run.getStdOutLineCount(), is(1));
+    }
+
+    @Test
+    void requirementsFileFromInternalStorage() throws Exception {
+        var put = storageInterface.put(
+            TenantService.MAIN_TENANT,
+            null,
+            new URI("/file/storage/tests/scripts/python/requirements-" + UUID.randomUUID() + ".txt"),
+            IOUtils.toInputStream("six\n", StandardCharsets.UTF_8)
+        );
+        var task = Commands.builder()
+            .id("python-commands-" + UUID.randomUUID())
+            .type(Commands.class.getName())
+            .requirementsFile(Property.ofValue(put.toString()))
+            .commands(Property.ofValue(List.of("python -c \"import six; print('six ok')\"")))
+            .build();
+
+        var run = task.run(TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of()));
+
+        assertThat(run.getExitCode(), is(0));
+    }
+
+    @Test
+    void requirementsFileFromWorkingDirectory() throws Exception {
+        var task = Commands.builder()
+            .id("python-commands-" + UUID.randomUUID())
+            .type(Commands.class.getName())
+            .requirementsFile(Property.ofValue("requirements.txt"))
+            .commands(Property.ofValue(List.of("python -c \"import six; print('six ok')\"")))
+            .build();
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of());
+        runContext.workingDir().createFile("requirements.txt", "six\n".getBytes(StandardCharsets.UTF_8));
+
+        var run = task.run(runContext);
+
+        assertThat(run.getExitCode(), is(0));
+    }
+
+    @Test
+    void requirementsFileFromInputFiles() throws Exception {
+        var task = Commands.builder()
+            .id("python-commands-" + UUID.randomUUID())
+            .type(Commands.class.getName())
+            .inputFiles(ImmutableMap.of("requirements.txt", "six\n"))
+            .requirementsFile(Property.ofValue("requirements.txt"))
+            .commands(Property.ofValue(List.of("python -c \"import six; print('six ok')\"", "cat requirements.txt")))
+            .build();
+
+        var run = task.run(TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of()));
+
+        assertThat(run.getExitCode(), is(0));
+        assertThat(run.getStdOutLineCount(), is(2));
+    }
+
+    @Test
+    void inputFilesAreRenderedOnceWithoutRequirementsFile() throws Exception {
+        List<LogEntry> logs = new CopyOnWriteArrayList<>();
+        Flux<LogEntry> receive = TestsUtils.receive(logQueue, l -> logs.add(l.getLeft()));
+
+        var task = Commands.builder()
+            .id("python-commands-" + UUID.randomUUID())
+            .type(Commands.class.getName())
+            .inputFiles(ImmutableMap.of("raw.txt", "{% raw %}{{ name }}{% endraw %}"))
+            .commands(Property.ofValue(List.of("cat raw.txt")))
+            .build();
+
+        var run = task.run(TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of()));
+
+        assertThat(run.getExitCode(), is(0));
+        TestsUtils.awaitLog(logs, log -> log.getMessage() != null && log.getMessage().contains("{{ name }}"));
+        receive.blockLast();
+    }
+
+    @ParameterizedTest
+    @EnumSource(PackageManagerType.class)
+    void shouldFailWithThePackageManagerErrorOnAnInvalidSpecifier(PackageManagerType packageManager) throws Exception {
+        var task = Commands.builder()
+            .id("python-commands-" + UUID.randomUUID())
+            .type(Commands.class.getName())
+            .packageManager(Property.ofValue(packageManager))
+            .inputFiles(ImmutableMap.of("requirements.txt", "six=1.16.0\n"))
+            .requirementsFile(Property.ofValue("requirements.txt"))
+            .commands(Property.ofValue(List.of("python -c \"print('unreachable')\"")))
+            .build();
+
+        var e = assertThrows(KestraRuntimeException.class, () -> task.run(TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of())));
+
+        assertThat(e.getMessage(), containsString(packageManager == PackageManagerType.UV ? "uv pip compile" : "pip install"));
+        assertThat(e.getMessage(), containsString("six=1.16.0"));
     }
 }

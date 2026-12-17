@@ -14,6 +14,7 @@ import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.runners.TargetOS;
+import io.kestra.core.runners.FilesService;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.scripts.exec.scripts.models.DockerOptions;
 import io.kestra.plugin.scripts.exec.scripts.models.ScriptOutput;
@@ -356,6 +357,25 @@ import lombok.experimental.SuperBuilder;
                       Kestra.counter("customers", orders_by_customer.height)
                       Kestra.outputs({"columns": orders_by_customer.columns})
                 """
+        ),
+        @Example(
+            full = true,
+            title = """
+                Install the dependencies listed in a `requirements.txt` namespace file. The file content is part of the dependency cache key, so editing it refreshes the cache.
+                """,
+            code = """
+                id: python_requirements_file
+                namespace: company.team
+
+                tasks:
+                  - id: python
+                    type: io.kestra.plugin.scripts.python.Commands
+                    namespaceFiles:
+                      enabled: true
+                    requirementsFile: requirements.txt
+                    commands:
+                      - python main.py
+                """
         )
     },
     metrics = {
@@ -388,6 +408,12 @@ public class Commands extends AbstractPythonExecScript implements RunnableTask<S
         TargetOS os = runContext.render(this.targetOS).as(TargetOS.class).orElse(null);
 
         CommandsWrapper commandsWrapper = this.commands(runContext);
+
+        // `requirementsFile` can point to an input file, so write them before the setup. The wrapper keeps the original
+        // `inputFiles`: handing it the rendered ones would render them twice and break `{% raw %}` blocks.
+        if (this.requirementsFile != null) {
+            FilesService.inputFiles(runContext, commandsWrapper.getTaskRunner().additionalVars(runContext, commandsWrapper), this.getInputFiles());
+        }
 
         PackageManagerType resolvedPackageManager = runContext.render(this.packageManager).as(PackageManagerType.class).orElse(PackageManagerType.PIP);
         PythonEnvironmentManager pythonEnvironmentManager = new PythonEnvironmentManager(runContext, this, resolvedPackageManager);
