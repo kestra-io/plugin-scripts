@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -20,6 +21,7 @@ import java.util.function.Consumer;
 import com.fasterxml.jackson.databind.node.TextNode;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
+import io.kestra.core.exceptions.KestraRuntimeException;
 import io.kestra.core.models.executions.metrics.Timer;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.runners.TaskRunner;
@@ -183,10 +185,23 @@ public class PythonEnvironmentManager {
         final Path archive;
         try {
             archive = new PythonRunnerInstaller(runContext).install(commands, pending, packageManager, onInstallRunner);
-        } finally {
-            // With a mounted working directory the install run may leave links behind: the worker writes in this
-            // directory next, so only regular files and directories are kept.
-            PythonDependenciesResolver.removeNonRegularEntries(runContext.workingDir().path());
+        } catch (Exception installError) {
+            // The install error stays the one reported; the task fails either way, before anything is restored or written.
+            try {
+                cleanUpWorkingDirectory();
+            } catch (IOException cleanUpError) {
+                installError.addSuppressed(cleanUpError);
+            }
+            throw installError;
+        }
+        try {
+            cleanUpWorkingDirectory();
+        } catch (IOException e) {
+            throw new KestraRuntimeException(
+                "Could not clean up the working directory after installing Python dependencies inside the task runner: " + relativePath(e)
+                    + ". Check that the task runner image does not change file permissions in the working directory.",
+                e
+            );
         }
         final ResolvedPythonPackages packages;
         try (var in = Files.newInputStream(archive, LinkOption.NOFOLLOW_LINKS)) {
@@ -201,6 +216,21 @@ public class PythonEnvironmentManager {
             uploadCache(runContext, packages);
         }
         return new ResolvedPythonEnvironment(false, packages, environment.interpreter(), null);
+    }
+
+    // With a mounted working directory the install run may leave links behind: the worker writes in this
+    // directory next, so only regular files and directories are kept.
+    void cleanUpWorkingDirectory() throws IOException {
+        PythonDependenciesResolver.removeNonRegularEntries(runContext.workingDir().path());
+    }
+
+    private String relativePath(final IOException e) {
+        final var workingDir = runContext.workingDir().path();
+        if (e instanceof FileSystemException fileException && fileException.getFile() != null) {
+            final var file = Path.of(fileException.getFile());
+            return file.startsWith(workingDir) ? workingDir.relativize(file).toString() : file.getFileName().toString();
+        }
+        return workingDir.getFileName().toString();
     }
 
     /**
