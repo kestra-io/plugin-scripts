@@ -15,11 +15,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import io.kestra.core.models.triggers.TriggerContext;
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTaskException;
-import io.kestra.core.models.triggers.Trigger;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.core.storages.kv.KVStore;
@@ -69,7 +69,7 @@ class GroovyTriggerTest {
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
         assertFalse(context.getKey().getRunContext().getVariables().containsKey("task"));
         assertFalse(context.getKey().getRunContext().getVariables().containsKey("execution"));
-        var execution = trigger.evaluate(context.getKey(), context.getValue()).orElseThrow();
+        var execution = trigger.evaluate(context.getKey(), context.getValue().context()).orElseThrow();
         var variables = execution.getTrigger().getVariables();
         assertEquals("exit 0", variables.get("condition"));
         assertEquals(0, variables.get("exitCode"));
@@ -82,7 +82,7 @@ class GroovyTriggerTest {
     void failingProcessCanTriggerAndPreservesVars(boolean commands) throws Exception {
         var trigger = trigger(commands, id(), "println '::{\"outputs\":{\"status\":\"ready\",\"count\":3}}::'; System.exit(1)", "exit 1", true);
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        var variables = trigger.evaluate(context.getKey(), context.getValue()).orElseThrow().getTrigger().getVariables();
+        var variables = trigger.evaluate(context.getKey(), context.getValue().context()).orElseThrow().getTrigger().getVariables();
         assertEquals(1, variables.get("exitCode"));
         assertEquals("exit 1", variables.get("condition"));
         assertEquals("ready", ((Map<?, ?>) variables.get("vars")).get("status"));
@@ -94,7 +94,7 @@ class GroovyTriggerTest {
     void exitMismatchDoesNotCreateExecution(boolean commands) throws Exception {
         var trigger = trigger(commands, id(), "System.exit(1)", "exit 0", true);
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        assertTrue(trigger.evaluate(context.getKey(), context.getValue()).isEmpty());
+        assertTrue(trigger.evaluate(context.getKey(), context.getValue().context()).isEmpty());
     }
 
     @ParameterizedTest
@@ -102,10 +102,10 @@ class GroovyTriggerTest {
     void structuredVarsMatchAndNonmatch(boolean commands) throws Exception {
         var trigger = trigger(commands, id(), "println '::{\"outputs\":{\"status\":\"ready\"}}::'", "status=ready", true);
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        var variables = trigger.evaluate(context.getKey(), context.getValue()).orElseThrow().getTrigger().getVariables();
+        var variables = trigger.evaluate(context.getKey(), context.getValue().context()).orElseThrow().getTrigger().getVariables();
         assertEquals(Map.of("status", "ready"), variables.get("vars"));
         var nonmatch = trigger(commands, id(), "println '::{\"outputs\":{\"status\":\"waiting\"}}::'", "status=ready", true);
-        assertTrue(nonmatch.evaluate(context.getKey(), context.getValue().toBuilder().triggerId(nonmatch.getId()).build()).isEmpty());
+        assertTrue(nonmatch.evaluate(context.getKey(), context.getValue().context().toBuilder().triggerId(nonmatch.getId()).build()).isEmpty());
     }
 
     @ParameterizedTest
@@ -114,13 +114,13 @@ class GroovyTriggerTest {
         var id = id();
         var first = trigger(commands, id, "println 'ok'", "exit 0", true);
         var context = TestsUtils.mockTrigger(runContextFactory, first);
-        assertTrue(first.evaluate(context.getKey(), context.getValue()).isPresent());
+        assertTrue(first.evaluate(context.getKey(), context.getValue().context()).isPresent());
         var rehydrated = trigger(commands, id, "println 'ok'", "exit 0", true);
-        assertTrue(rehydrated.evaluate(context.getKey(), context.getValue()).isEmpty());
+        assertTrue(rehydrated.evaluate(context.getKey(), context.getValue().context()).isEmpty());
         var nonmatch = trigger(commands, id, "System.exit(1)", "exit 0", true);
-        assertTrue(nonmatch.evaluate(context.getKey(), context.getValue()).isEmpty());
-        assertTrue(rehydrated.evaluate(context.getKey(), context.getValue()).isPresent());
-        assertTrue(rehydrated.evaluate(context.getKey(), context.getValue()).isEmpty());
+        assertTrue(nonmatch.evaluate(context.getKey(), context.getValue().context()).isEmpty());
+        assertTrue(rehydrated.evaluate(context.getKey(), context.getValue().context()).isPresent());
+        assertTrue(rehydrated.evaluate(context.getKey(), context.getValue().context()).isEmpty());
     }
 
     @ParameterizedTest
@@ -128,8 +128,8 @@ class GroovyTriggerTest {
     void edgeFalseEmitsOnEachFreshRun(boolean commands) throws Exception {
         var trigger = trigger(commands, id(), "println 'ok'", "exit 0", false);
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        assertTrue(trigger.evaluate(context.getKey(), context.getValue()).isPresent());
-        assertTrue(trigger.evaluate(context.getKey(), context.getValue()).isPresent());
+        assertTrue(trigger.evaluate(context.getKey(), context.getValue().context()).isPresent());
+        assertTrue(trigger.evaluate(context.getKey(), context.getValue().context()).isPresent());
     }
 
     @ParameterizedTest
@@ -151,8 +151,8 @@ class GroovyTriggerTest {
                 .edge(Property.ofExpression("{{ false }}")).build();
         }
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        assertEquals("exit 0", trigger.evaluate(context.getKey(), context.getValue()).orElseThrow().getTrigger().getVariables().get("condition"));
-        assertTrue(trigger.evaluate(context.getKey(), context.getValue()).isPresent());
+        assertEquals("exit 0", trigger.evaluate(context.getKey(), context.getValue().context()).orElseThrow().getTrigger().getVariables().get("condition"));
+        assertTrue(trigger.evaluate(context.getKey(), context.getValue().context()).isPresent());
     }
 
     @ParameterizedTest
@@ -167,7 +167,7 @@ class GroovyTriggerTest {
                 .containerImage(Property.ofValue("INVALID IMAGE"))
                 .script(Property.ofValue("println 1")).exitCondition(Property.ofValue("exit 0")).build();
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        assertTrue(trigger.evaluate(context.getKey(), context.getValue()).isEmpty());
+        assertTrue(trigger.evaluate(context.getKey(), context.getValue().context()).isEmpty());
     }
 
     @ParameterizedTest
@@ -189,7 +189,7 @@ class GroovyTriggerTest {
         for (var condition : List.of(" ", "exit 999999999999999999999999")) {
             var trigger = trigger(commands, id(), "println 'ok'", condition, true);
             var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-            assertThrows(IllegalArgumentException.class, () -> trigger.evaluate(context.getKey(), context.getValue()));
+            assertThrows(IllegalArgumentException.class, () -> trigger.evaluate(context.getKey(), context.getValue().context()));
         }
     }
 
@@ -199,14 +199,14 @@ class GroovyTriggerTest {
         var trigger = spy(trigger(commands, id(), "println 'ok'", "exit 0", true));
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
         doReturn(null).when(trigger).executeTask(any());
-        assertTrue(trigger.evaluate(context.getKey(), context.getValue()).isEmpty());
+        assertTrue(trigger.evaluate(context.getKey(), context.getValue().context()).isEmpty());
         var misleadingOutput = ScriptOutput.builder().exitCode(0).build();
         doThrow(new RunnableTaskException("setup failed", misleadingOutput))
             .when(trigger).executeTask(any());
-        assertTrue(trigger.evaluate(context.getKey(), context.getValue()).isEmpty());
+        assertTrue(trigger.evaluate(context.getKey(), context.getValue().context()).isEmpty());
         doThrow(new IllegalStateException("Docker unavailable"))
             .when(trigger).executeTask(any());
-        assertTrue(trigger.evaluate(context.getKey(), context.getValue()).isEmpty());
+        assertTrue(trigger.evaluate(context.getKey(), context.getValue().context()).isEmpty());
     }
 
     @ParameterizedTest
@@ -248,7 +248,7 @@ class GroovyTriggerTest {
         for (String absent : List.of("workingDir", "task", "execution")) {
             assertFalse(runContext.getVariables().containsKey(absent), absent);
         }
-        var variables = trigger.evaluate(context.getKey(), context.getValue()).orElseThrow().getTrigger().getVariables();
+        var variables = trigger.evaluate(context.getKey(), context.getValue().context()).orElseThrow().getTrigger().getVariables();
         var vars = (Map<?, ?>) variables.get("vars");
         String path = (String) vars.get("path");
         assertNotNull(path);
@@ -273,7 +273,7 @@ class GroovyTriggerTest {
         for (int i = 0; i < matched.length; i++) {
             var fresh = spy(trigger(commands, original.getId(), "unused", "exit 0", true));
             doReturn(ScriptOutput.builder().exitCode(matched[i] ? 0 : 1).build()).when(fresh).executeTask(any());
-            assertEquals(emits[i], fresh.evaluate(conditionContext, context.getValue()).isPresent(), "poll " + i);
+            assertEquals(emits[i], fresh.evaluate(conditionContext, context.getValue().context()).isPresent(), "poll " + i);
             verify(store, times(writes[i])).put(anyString(), any(KVValueAndMetadata.class));
         }
     }
@@ -287,7 +287,7 @@ class GroovyTriggerTest {
         doThrow(new IllegalStateException("KV unavailable")).when(runContext).namespaceKv(anyString());
         for (int exitCode : new int[] { 0, 0, 1 }) {
             doReturn(ScriptOutput.builder().exitCode(exitCode).build()).when(trigger).executeTask(any());
-            assertEquals(exitCode == 0, trigger.evaluate(context.getKey().withRunContext(runContext), context.getValue()).isPresent());
+            assertEquals(exitCode == 0, trigger.evaluate(context.getKey().withRunContext(runContext), context.getValue().context()).isPresent());
         }
         verify(runContext, never()).namespaceKv(anyString());
     }
@@ -313,7 +313,7 @@ class GroovyTriggerTest {
         );
         doReturn(ScriptOutput.builder().exitCode(0).build()).when(trigger).executeTask(any());
         boolean previouslyMatched = Boolean.TRUE.equals(stored) || "true".equals(stored) || "TRUE".equals(stored);
-        assertEquals(!previouslyMatched, trigger.evaluate(context.getKey().withRunContext(runContext), context.getValue()).isPresent());
+        assertEquals(!previouslyMatched, trigger.evaluate(context.getKey().withRunContext(runContext), context.getValue().context()).isPresent());
         verify(store, times(previouslyMatched ? 0 : 1)).put(anyString(), any(KVValueAndMetadata.class));
     }
 
@@ -332,15 +332,15 @@ class GroovyTriggerTest {
         var conditionContext = context.getKey().withRunContext(runContext);
         var disabled = spy(trigger(false, original.getId(), "unused", "exit 0", false));
         doReturn(ScriptOutput.builder().exitCode(Boolean.TRUE.equals(prior) ? 1 : 0).build()).when(disabled).executeTask(any());
-        assertEquals(!Boolean.TRUE.equals(prior), disabled.evaluate(conditionContext, context.getValue()).isPresent());
+        assertEquals(!Boolean.TRUE.equals(prior), disabled.evaluate(conditionContext, context.getValue().context()).isPresent());
         assertEquals(prior, store.getValue(key).map(value -> (Boolean) value.value()).orElse(null));
         var enabled = spy(trigger(false, original.getId(), "unused", "exit 0", true));
         doReturn(ScriptOutput.builder().exitCode(0).build()).when(enabled).executeTask(any());
-        assertEquals(!Boolean.TRUE.equals(prior), enabled.evaluate(conditionContext, context.getValue()).isPresent());
+        assertEquals(!Boolean.TRUE.equals(prior), enabled.evaluate(conditionContext, context.getValue().context()).isPresent());
         doReturn(ScriptOutput.builder().exitCode(1).build()).when(enabled).executeTask(any());
-        assertTrue(enabled.evaluate(conditionContext, context.getValue()).isEmpty());
+        assertTrue(enabled.evaluate(conditionContext, context.getValue().context()).isEmpty());
         doReturn(ScriptOutput.builder().exitCode(0).build()).when(enabled).executeTask(any());
-        assertTrue(enabled.evaluate(conditionContext, context.getValue()).isPresent());
+        assertTrue(enabled.evaluate(conditionContext, context.getValue().context()).isPresent());
     }
 
     static Stream<Boolean> priorEdgeStates() {
@@ -355,10 +355,10 @@ class GroovyTriggerTest {
         var key = AbstractGroovyTrigger.edgeStateKey(context.getValue().getFlowId(), context.getValue().getTriggerId());
         store.put(key, new KVValueAndMetadata(null, "true"));
         doReturn(ScriptOutput.builder().exitCode(1).build()).when(trigger).executeTask(any());
-        assertTrue(trigger.evaluate(context.getKey(), context.getValue()).isEmpty());
+        assertTrue(trigger.evaluate(context.getKey(), context.getValue().context()).isEmpty());
         assertEquals(Boolean.FALSE, store.getValue(key).orElseThrow().value());
         doReturn(ScriptOutput.builder().exitCode(0).build()).when(trigger).executeTask(any());
-        assertTrue(trigger.evaluate(context.getKey(), context.getValue()).isPresent());
+        assertTrue(trigger.evaluate(context.getKey(), context.getValue().context()).isPresent());
     }
 
     @ParameterizedTest
@@ -374,7 +374,7 @@ class GroovyTriggerTest {
                 .exitCondition(Property.ofValue("exit 0")).build()
             : ScriptTrigger.builder().id(original.getId()).type(ScriptTrigger.class.getName())
                 .exitCondition(Property.ofValue("exit 0")).build();
-        assertTrue(missing.evaluate(context.getKey(), context.getValue()).isEmpty());
+        assertTrue(missing.evaluate(context.getKey(), context.getValue().context()).isEmpty());
         assertEquals(true, store.getValue(key).orElseThrow().value());
         var invalid = commands
             ? CommandsTrigger.builder().id(original.getId()).type(CommandsTrigger.class.getName())
@@ -383,7 +383,7 @@ class GroovyTriggerTest {
             : ScriptTrigger.builder().id(original.getId()).type(ScriptTrigger.class.getName())
                 .script(Property.ofExpression("println '{{ absent }}'"))
                 .exitCondition(Property.ofValue("exit 0")).build();
-        assertTrue(invalid.evaluate(context.getKey(), context.getValue()).isEmpty());
+        assertTrue(invalid.evaluate(context.getKey(), context.getValue().context()).isEmpty());
         assertEquals(true, store.getValue(key).orElseThrow().value());
     }
 
@@ -400,7 +400,7 @@ class GroovyTriggerTest {
                 .exitCondition(Property.ofValue("exit 0")).edge(Property.ofValue(false)).build()
             : ScriptTrigger.builder().id(original.getId()).type(ScriptTrigger.class.getName())
                 .exitCondition(Property.ofValue("exit 0")).edge(Property.ofValue(false)).build();
-        assertTrue(missing.evaluate(context.getKey(), context.getValue()).isEmpty());
+        assertTrue(missing.evaluate(context.getKey(), context.getValue().context()).isEmpty());
         assertTrue(store.getValue(key).isEmpty());
         AbstractGroovyTrigger invalid = commands
             ? CommandsTrigger.builder().id(original.getId()).type(CommandsTrigger.class.getName())
@@ -409,7 +409,7 @@ class GroovyTriggerTest {
             : ScriptTrigger.builder().id(original.getId()).type(ScriptTrigger.class.getName())
                 .script(Property.ofExpression("println '{{ absent }}'"))
                 .exitCondition(Property.ofValue("exit 0")).edge(Property.ofValue(false)).build();
-        assertTrue(invalid.evaluate(context.getKey(), context.getValue()).isEmpty());
+        assertTrue(invalid.evaluate(context.getKey(), context.getValue().context()).isEmpty());
         assertTrue(store.getValue(key).isEmpty());
     }
 
@@ -417,16 +417,16 @@ class GroovyTriggerTest {
     void persistedStateIsIsolatedByFlowTriggerAndNamespaceAndSurvivesInfrastructureFailure() throws Exception {
         var trigger = spy(trigger(false, id(), "unused", "exit 0", true));
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        var base = context.getValue();
+        var base = context.getValue().context();
         var scopes = List.of(
             base,
-            Trigger.builder().tenantId(base.getTenantId())
+            TriggerContext.builder().tenantId(base.getTenantId())
                 .namespace(base.getNamespace()).flowId(base.getFlowId() + "-other").triggerId(base.getTriggerId())
                 .date(ZonedDateTime.now()).build(),
-            Trigger.builder().tenantId(base.getTenantId())
+            TriggerContext.builder().tenantId(base.getTenantId())
                 .namespace(base.getNamespace()).flowId(base.getFlowId()).triggerId(base.getTriggerId() + "-other")
                 .date(ZonedDateTime.now()).build(),
-            Trigger.builder().tenantId(base.getTenantId())
+            TriggerContext.builder().tenantId(base.getTenantId())
                 .namespace(base.getNamespace() + ".other").flowId(base.getFlowId()).triggerId(base.getTriggerId())
                 .date(ZonedDateTime.now()).build()
         );
@@ -461,7 +461,7 @@ class GroovyTriggerTest {
         } else {
             doThrow(new IOException("KV read unavailable")).when(store).getValue(anyString());
         }
-        assertThrows(IOException.class, () -> trigger.evaluate(context.getKey().withRunContext(runContext), context.getValue()));
+        assertThrows(IOException.class, () -> trigger.evaluate(context.getKey().withRunContext(runContext), context.getValue().context()));
     }
 
     @ParameterizedTest
@@ -483,7 +483,7 @@ class GroovyTriggerTest {
                 .containerImage(Property.ofValue("groovy:jdk21")).commands(embedded.getCommands()).build();
             var output = task.run(TestsUtils.mockRunContext(runContextFactory, task, Map.of()));
             assertEquals(Map.of("literal", "{{ absent }}"), output.getVars());
-            var vars = trigger.evaluate(context.getKey(), context.getValue()).orElseThrow().getTrigger().getVariables().get("vars");
+            var vars = trigger.evaluate(context.getKey(), context.getValue().context()).orElseThrow().getTrigger().getVariables().get("vars");
             assertEquals(output.getVars(), vars);
         } else {
             // Script's input-file handling renders the script again in Kestra 1.3.39.
@@ -494,7 +494,7 @@ class GroovyTriggerTest {
                 IllegalVariableEvaluationException.class,
                 () -> task.run(TestsUtils.mockRunContext(runContextFactory, task, Map.of()))
             );
-            assertTrue(trigger.evaluate(context.getKey(), context.getValue()).isEmpty());
+            assertTrue(trigger.evaluate(context.getKey(), context.getValue().context()).isEmpty());
         }
     }
 
@@ -513,7 +513,7 @@ class GroovyTriggerTest {
                 .containerImage(Property.ofValue("groovy:jdk21"))
                 .commands(Property.ofValue(List.of(command))).exitCondition(Property.ofValue("exit 0")).build();
             var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-            var vars = trigger.evaluate(context.getKey(), context.getValue()).orElseThrow().getTrigger().getVariables().get("vars");
+            var vars = trigger.evaluate(context.getKey(), context.getValue().context()).orElseThrow().getTrigger().getVariables().get("vars");
             assertEquals(output.getVars(), vars);
         } else {
             // Even literal Script values pass through the task's input-file rendering.
@@ -527,7 +527,7 @@ class GroovyTriggerTest {
                 .containerImage(Property.ofValue("groovy:jdk21"))
                 .script(Property.ofValue(script)).exitCondition(Property.ofValue("exit 0")).build();
             var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-            assertTrue(trigger.evaluate(context.getKey(), context.getValue()).isEmpty());
+            assertTrue(trigger.evaluate(context.getKey(), context.getValue().context()).isEmpty());
         }
     }
 
@@ -546,7 +546,7 @@ class GroovyTriggerTest {
             )
             .exitCondition(Property.ofValue("exit 1")).build();
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        var variables = trigger.evaluate(context.getKey(), context.getValue()).orElseThrow().getTrigger().getVariables();
+        var variables = trigger.evaluate(context.getKey(), context.getValue().context()).orElseThrow().getTrigger().getVariables();
         assertEquals(1, variables.get("exitCode"));
         assertEquals(Map.of("status", "ready"), variables.get("vars"));
     }

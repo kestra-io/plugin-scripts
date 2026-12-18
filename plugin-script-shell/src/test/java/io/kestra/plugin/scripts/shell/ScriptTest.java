@@ -21,20 +21,19 @@ import com.google.common.collect.ImmutableMap;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.executions.LogEntry;
 import io.kestra.core.models.property.Property;
-import io.kestra.core.queues.QueueFactoryInterface;
-import io.kestra.core.queues.QueueInterface;
+import io.kestra.core.queues.DispatchQueueInterface;
+import io.kestra.core.models.tasks.runners.TaskRunner;
+import io.kestra.plugin.scripts.runner.docker.Docker;
+import io.kestra.plugin.core.runner.Process;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.storages.StorageInterface;
 import io.kestra.core.tenant.TenantService;
 import io.kestra.core.utils.TestsUtils;
-import io.kestra.plugin.scripts.exec.scripts.models.DockerOptions;
-import io.kestra.plugin.scripts.exec.scripts.models.RunnerType;
 import io.kestra.plugin.scripts.exec.scripts.models.ScriptOutput;
 import io.kestra.plugin.scripts.runner.docker.Credentials;
 
 import jakarta.inject.Inject;
-import jakarta.inject.Named;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
@@ -48,24 +47,22 @@ class ScriptTest {
     private StorageInterface storageInterface;
 
     @Inject
-    @Named(QueueFactoryInterface.WORKERTASKLOG_NAMED)
-    private QueueInterface<LogEntry> logQueue;
+    private DispatchQueueInterface<LogEntry> logQueue;
 
     static Stream<Arguments> source() {
         return Stream.of(
-            Arguments.of(RunnerType.DOCKER, DockerOptions.builder().image("ubuntu").build()),
-            Arguments.of(RunnerType.PROCESS, DockerOptions.builder().build())
+            Arguments.of(Docker.builder().type(Docker.class.getName()).image("ubuntu").build()),
+            Arguments.of(Process.builder().type(Process.class.getName()).build())
         );
     }
 
     @ParameterizedTest
     @MethodSource("source")
-    void script(RunnerType runner, DockerOptions dockerOptions) throws Exception {
+    void script(TaskRunner<?> taskRunner) throws Exception {
         Script bash = Script.builder()
             .id("shell-script-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .docker(dockerOptions)
-            .runner(runner)
+            .taskRunner(taskRunner)
             .script(Property.ofValue("""
                     echo 0
                     echo 1
@@ -84,13 +81,12 @@ class ScriptTest {
 
     @ParameterizedTest
     @MethodSource("source")
-    void massLog(RunnerType runner, DockerOptions dockerOptions) throws Exception {
+    void massLog(TaskRunner<?> taskRunner) throws Exception {
         Script bash = Script.builder()
             .id("shell-script-log-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .docker(dockerOptions)
             .interpreter(Property.ofValue(List.of("/bin/bash", "-c")))
-            .runner(runner)
+            .taskRunner(taskRunner)
             .script(Property.ofValue("""
                     for i in {1..2000}
                     do
@@ -113,8 +109,9 @@ class ScriptTest {
         Function<String, Script> function = (String username) -> Script.builder()
             .id("shell-script-overwrite-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .docker(
-                DockerOptions.builder()
+            .taskRunner(
+                Docker.builder()
+                    .type(Docker.class.getName())
                     .image("ubuntu")
                     .credentials(
                         Credentials.builder()

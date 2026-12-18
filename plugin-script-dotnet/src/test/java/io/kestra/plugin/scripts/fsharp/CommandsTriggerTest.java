@@ -58,7 +58,7 @@ class CommandsTriggerTest {
         Optional<Execution> execution =
             trigger.evaluate(
                 context.getKey(),
-                context.getValue()
+                context.getValue().context()
             );
 
         assertThat(
@@ -133,7 +133,7 @@ class CommandsTriggerTest {
         Optional<Execution> execution =
             trigger.evaluate(
                 context.getKey(),
-                context.getValue()
+                context.getValue().context()
             );
 
         assertThat(
@@ -212,7 +212,7 @@ class CommandsTriggerTest {
         Optional<Execution> first =
             trigger.evaluate(
                 context.getKey(),
-                context.getValue()
+                context.getValue().context()
             );
 
         assertThat(
@@ -240,7 +240,7 @@ class CommandsTriggerTest {
         Optional<Execution> second =
             nextPoll.evaluate(
                 context.getKey(),
-                context.getValue()
+                context.getValue().context()
             );
 
         assertThat(
@@ -289,7 +289,7 @@ class CommandsTriggerTest {
         Optional<Execution> execution =
             trigger.evaluate(
                 context.getKey(),
-                context.getValue()
+                context.getValue().context()
             );
 
         assertThat(

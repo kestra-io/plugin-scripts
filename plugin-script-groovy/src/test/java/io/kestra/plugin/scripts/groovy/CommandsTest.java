@@ -17,19 +17,15 @@ import com.google.common.io.CharStreams;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.executions.LogEntry;
 import io.kestra.core.models.property.Property;
-import io.kestra.core.queues.QueueFactoryInterface;
-import io.kestra.core.queues.QueueInterface;
+import io.kestra.core.queues.DispatchQueueInterface;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.storages.StorageInterface;
 import io.kestra.core.tenant.TenantService;
 import io.kestra.core.utils.TestsUtils;
-import io.kestra.plugin.scripts.exec.scripts.models.DockerOptions;
 import io.kestra.plugin.scripts.exec.scripts.models.ScriptOutput;
 
 import jakarta.inject.Inject;
-import jakarta.inject.Named;
-import reactor.core.publisher.Flux;
 
 import static io.kestra.plugin.scripts.groovy.GroovyTestImages.buildNonRootTestImage;
 import static io.kestra.plugin.scripts.groovy.GroovyTestImages.removeTestImage;
@@ -47,8 +43,7 @@ public class CommandsTest {
     StorageInterface storageInterface;
 
     @Inject
-    @Named(QueueFactoryInterface.WORKERTASKLOG_NAMED)
-    private QueueInterface<LogEntry> logQueue;
+    private DispatchQueueInterface<LogEntry> logQueue;
 
     private final String nonRootImage = "kestra-test/groovy-commands-non-root:" + UUID.randomUUID();
     private RunContext imageRunContext;
@@ -69,7 +64,7 @@ public class CommandsTest {
     @Test
     void task() throws Exception {
         List<LogEntry> logs = new CopyOnWriteArrayList<>();
-        Flux<LogEntry> receive = TestsUtils.receive(logQueue, l -> logs.add(l.getLeft()));
+        logQueue.addListener(logs::add);
 
         var groovyCommands = Commands.builder()
             .id("groovy-commands-" + UUID.randomUUID())
@@ -84,7 +79,6 @@ public class CommandsTest {
         assertThat(run.getExitCode(), is(0));
 
         TestsUtils.awaitLog(logs, log -> log.getMessage() != null && log.getMessage().contains("I love Kestra!"));
-        receive.blockLast();
         assertThat(List.copyOf(logs).stream().anyMatch(log -> log.getMessage() != null && log.getMessage().contains("I love Kestra!")), is(true));
     }
 
@@ -119,37 +113,4 @@ public class CommandsTest {
             assertThat(CharStreams.toString(new InputStreamReader(is)), is("hello"));
         }
     }
-
-    // Same regression on the deprecated `docker` property path, which rebuilds the runner from `DockerOptions`.
-    @Test
-    void outputFilesOnNonRootImageLegacyDockerProperty() throws Exception {
-        var groovyCommands = Commands.builder()
-            .id("groovy-commands-" + UUID.randomUUID())
-            .type(Commands.class.getName())
-            .allowWarning(true)
-            .docker(DockerOptions.builder().image(nonRootImage).build())
-            .outputFiles(Property.ofValue(List.of("out.txt")))
-            .commands(
-                Property.ofValue(
-                    List.of(
-                        "id",
-                        "ls -ld .",
-                        "groovy -e 'new File(\"out.txt\").text = \"hello\"'"
-                    )
-                )
-            )
-            .build();
-
-        RunContext runContext = TestsUtils.mockRunContext(runContextFactory, groovyCommands, ImmutableMap.of());
-
-        ScriptOutput run = groovyCommands.run(runContext);
-
-        assertThat(run.getExitCode(), is(0));
-        assertThat(run.getOutputFiles(), hasKey("out.txt"));
-
-        try (InputStream is = storageInterface.get(TenantService.MAIN_TENANT, null, run.getOutputFiles().get("out.txt"))) {
-            assertThat(CharStreams.toString(new InputStreamReader(is)), is("hello"));
-        }
-    }
-
 }

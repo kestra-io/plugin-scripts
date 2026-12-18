@@ -36,7 +36,7 @@ class CommandsTriggerTest {
             .build();
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue().context());
 
         assertThat(execution.isPresent(), is(true));
 
@@ -59,7 +59,7 @@ class CommandsTriggerTest {
             .build();
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue().context());
 
         assertThat(execution.isPresent(), is(true));
 
@@ -83,7 +83,7 @@ class CommandsTriggerTest {
             .build();
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue().context());
 
         assertThat("successful run should not match 'exit 1'", execution.isPresent(), is(false));
     }
@@ -105,12 +105,12 @@ class CommandsTriggerTest {
 
         assertThat(
             "first matching poll should emit",
-            trigger.evaluate(context.getKey(), context.getValue()).isPresent(),
+            trigger.evaluate(context.getKey(), context.getValue().context()).isPresent(),
             is(true)
         );
         assertThat(
             "a condition that stays matched should not emit again in edge mode",
-            trigger.evaluate(context.getKey(), context.getValue()).isPresent(),
+            trigger.evaluate(context.getKey(), context.getValue().context()).isPresent(),
             is(false)
         );
     }
@@ -128,10 +128,10 @@ class CommandsTriggerTest {
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
 
-        assertThat(trigger.evaluate(context.getKey(), context.getValue()).isPresent(), is(true));
+        assertThat(trigger.evaluate(context.getKey(), context.getValue().context()).isPresent(), is(true));
         assertThat(
             "edge=false should emit on every matching poll",
-            trigger.evaluate(context.getKey(), context.getValue()).isPresent(),
+            trigger.evaluate(context.getKey(), context.getValue().context()).isPresent(),
             is(true)
         );
     }
