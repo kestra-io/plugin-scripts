@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -30,6 +31,8 @@ import io.kestra.core.models.annotations.PluginProperty;
 @Getter
 @NoArgsConstructor
 public abstract class AbstractPythonExecScript extends AbstractExecScript implements PythonBasedPlugin {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AbstractPythonExecScript.class);
 
     @Schema(
         title = "The container image to use for the script",
@@ -74,27 +77,27 @@ public abstract class AbstractPythonExecScript extends AbstractExecScript implem
     protected void registerInstallRunner(final TaskRunner<?> runner) {
         installRunner.set(runner);
         if (runner != null && killed.get()) {
-            killQuietly(runner);
+            killQuietly(runner::kill, "install");
         }
     }
 
     @Override
     public void kill() {
         if (killed.compareAndSet(false, true)) {
-            super.kill();
+            killQuietly(super::kill, "main");
             final var runner = installRunner.get();
             if (runner != null) {
-                killQuietly(runner);
+                killQuietly(runner::kill, "install");
             }
         }
     }
 
     // kill() must never throw: the worker kill path would not reach the other resources
-    private static void killQuietly(final TaskRunner<?> runner) {
+    private static void killQuietly(final Runnable kill, final String run) {
         try {
-            runner.kill();
+            kill.run();
         } catch (Exception e) {
-            LoggerFactory.getLogger(AbstractPythonExecScript.class).warn("Could not kill the task runner of the Python dependencies install", e);
+            LOG.warn("Could not kill the task runner of the Python {} run", run, e);
         }
     }
 }
