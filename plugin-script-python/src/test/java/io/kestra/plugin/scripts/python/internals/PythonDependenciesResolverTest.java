@@ -4,9 +4,11 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -286,6 +288,148 @@ class PythonDependenciesResolverTest {
         assertThat(e.getMessage(), containsString("'uv pip install' failed with exit code 2"));
         assertThat(e.getMessage(), containsString("https://***@host/x"));
         assertThat(e.getMessage(), not(containsString("u:p")));
+    }
+
+    @Test
+    void shouldPassUvProxyAndTlsSettingsThroughTheClearedEnvironment() {
+        Map<String, String> env = new HashMap<>();
+        env.put("HOME", "/root");
+
+        PythonDependenciesResolver.applyUvPassthroughEnvironment(
+            env,
+            Map.of(
+                "UV_NATIVE_TLS", "true",
+                "UV_SYSTEM_CERTS", "true",
+                "SSL_CERT_FILE", "/etc/ssl/certs/proxy-ca.pem",
+                "HTTPS_PROXY", "http://proxy:3128",
+                "no_proxy", "localhost,127.0.0.1",
+                "UNRELATED_SECRET", "must-not-leak"
+            )
+        );
+
+        assertThat(env.get("UV_NATIVE_TLS"), is("true"));
+        assertThat(env.get("UV_SYSTEM_CERTS"), is("true"));
+        assertThat(env.get("SSL_CERT_FILE"), is("/etc/ssl/certs/proxy-ca.pem"));
+        assertThat(env.get("HTTPS_PROXY"), is("http://proxy:3128"));
+        assertThat(env.get("no_proxy"), is("localhost,127.0.0.1"));
+        assertThat(env.containsKey("UNRELATED_SECRET"), is(false));
+        assertThat(env.get("HOME"), is("/root"));
+    }
+
+    @Test
+    void shouldIgnoreBlankPassthroughValues() {
+        Map<String, String> env = new HashMap<>();
+
+        PythonDependenciesResolver.applyUvPassthroughEnvironment(
+            env,
+            Map.of("UV_NATIVE_TLS", "  ", "HTTPS_PROXY", "http://proxy:3128")
+        );
+
+        assertThat(env.containsKey("UV_NATIVE_TLS"), is(false));
+        assertThat(env.get("HTTPS_PROXY"), is("http://proxy:3128"));
+    }
+
+    @Test
+    @Timeout(60)
+    void shouldPassTheWorkerEnvironmentToUvAndReportTheInstallFailure() throws Exception {
+        // A failing fake 'uv' proves what the map-level tests cannot: the worker environment reaches the uv
+        // process, and an install failure surfaces the output uv wrote.
+        var runContext = buildRunContext();
+        var fakeUv = runContext.workingDir().resolve(Path.of("fake-uv"));
+        var seenEnvironment = runContext.workingDir().resolve(Path.of("fake-uv-environment.txt"));
+
+        Files.writeString(
+            fakeUv,
+            """
+                #!/bin/sh
+                printf '%%s|%%s\n' "$HTTPS_PROXY" "$UV_SYSTEM_CERTS" >> "%s"
+                echo 'error sending request' >&2
+                echo '  Caused by: invalid peer certificate: UnknownIssuer' >&2
+                exit 1
+                """.formatted(seenEnvironment),
+            StandardCharsets.UTF_8
+        );
+        assertThat(fakeUv.toFile().setExecutable(true), is(true));
+
+        PythonDependenciesResolver resolver = new PythonDependenciesResolver(
+            runContext.logger(),
+            runContext.workingDir(),
+            runContext.workingDir().path().getParent(),
+            PackageManagerType.UV,
+            "1.2.3",
+            "irrelevant-with-install-disabled",
+            false
+        ) {
+            @Override
+            protected String getUvCmd() {
+                return fakeUv.toString();
+            }
+
+            @Override
+            protected Map<String, String> workerEnvironment() {
+                return Map.of(
+                    "HTTPS_PROXY", "http://proxy:3128",
+                    "UV_SYSTEM_CERTS", "true",
+                    "UNRELATED_SECRET", "must-not-leak"
+                );
+            }
+        };
+
+        var exception = assertThrows(
+            KestraRuntimeException.class,
+            () -> PackageManagerType.UV.getPythonPath(resolver, "3.11")
+        );
+
+        assertThat(exception.getMessage(), containsString("'uv python install' failed with exit code 1"));
+        assertThat(exception.getMessage(), containsString("invalid peer certificate: UnknownIssuer"));
+
+        var seen = Files.readAllLines(seenEnvironment);
+        assertThat(seen, not(empty()));
+        assertThat(seen, everyItem(is("http://proxy:3128|true")));
+    }
+
+    @Test
+    @Timeout(60)
+    void shouldPassTheWorkerEnvironmentToTheUvInstaller() throws Exception {
+        // The installer runs as its own process with a cleared environment, so it needs the proxy too.
+        var runContext = buildRunContext();
+        var seenEnvironment = runContext.workingDir().resolve(Path.of("installer-environment.txt"));
+        byte[] installer = ("""
+            #!/bin/sh
+            printf '%%s' "$HTTPS_PROXY" > "%s"
+            mkdir -p "$UV_INSTALL_DIR"
+            printf '#!/bin/sh\necho "uv 1.2.3"\n' > "$UV_INSTALL_DIR/uv"
+            chmod +x "$UV_INSTALL_DIR/uv"
+            """).formatted(seenEnvironment).getBytes(StandardCharsets.UTF_8);
+
+        PythonDependenciesResolver resolver = new PythonDependenciesResolver(
+            runContext.logger(),
+            runContext.workingDir(),
+            runContext.workingDir().path().getParent(),
+            PackageManagerType.UV,
+            "1.2.3",
+            sha256Hex(installer),
+            true
+        ) {
+            @Override
+            protected boolean isUvInstalled(String uvCmd) {
+                return false;
+            }
+
+            @Override
+            protected byte[] downloadInstaller(String url) {
+                return installer;
+            }
+
+            @Override
+            protected Map<String, String> workerEnvironment() {
+                return Map.of("HTTPS_PROXY", "http://proxy:3128");
+            }
+        };
+
+        resolver.getUvCmd();
+
+        assertThat(Files.readString(seenEnvironment), is("http://proxy:3128"));
     }
 
     private PythonDependenciesResolver buildResolver() throws Exception {
