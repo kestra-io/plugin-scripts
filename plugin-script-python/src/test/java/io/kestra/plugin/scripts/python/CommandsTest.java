@@ -250,7 +250,8 @@ class CommandsTest {
 
         var e = assertThrows(KestraRuntimeException.class, () -> task.run(TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of())));
 
-        assertThat(e.getMessage(), containsString(packageManager == PackageManagerType.UV ? "uv pip compile" : "pip install"));
+        // The default Docker runner installs inside the runner, whose image may not ship uv: the tool name is not stable.
+        assertThat(e.getMessage(), containsString("inside the task runner failed"));
         assertThat(e.getMessage(), containsString("six=1.16.0"));
     }
 }

@@ -5,10 +5,15 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
@@ -37,7 +42,11 @@ public class PythonDependenciesResolver {
 
     private static final String HOME_ENV = resolveHomeDirectory(System::getenv);
     private static final String PATH_ENV = System.getenv("PATH");
-    private static final String WORKING_DIR_ADDITIONAL_PYTHON_LIB = ".kestra_additional_python_lib";
+    static final String WORKING_DIR_ADDITIONAL_PYTHON_LIB = ".kestra_additional_python_lib";
+
+    // Bounds the extraction of an archive built outside the worker.
+    static final int MAX_ARCHIVE_ENTRIES = 500_000;
+    static final long MAX_ARCHIVE_EXTRACTED_BYTES = 16L * 1024 * 1024 * 1024;
 
     /**
      * Resolves the user home directory in an OS-independent way.
@@ -228,38 +237,64 @@ public class PythonDependenciesResolver {
      * @throws IOException if an error occurred while reading the {@code stream}.
      */
     public ResolvedPythonPackages getPythonLibs(final String version, final String hash, final InputStream stream) throws IOException {
-        final Path workingDirPath = workingDir.path();
+        return getPythonLibs(version, hash, stream, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_EXTRACTED_BYTES);
+    }
+
+    ResolvedPythonPackages getPythonLibs(final String version, final String hash, final InputStream stream,
+        final int maxEntries, final long maxExtractedBytes) throws IOException {
+        final var workingDirPath = workingDir.path();
+        final var libDirPath = workingDirPath.resolve(WORKING_DIR_ADDITIONAL_PYTHON_LIB).normalize();
+        final var lockFilePath = workingDirPath.resolve(getRequirementTxtFilename(hash)).normalize();
+        var totalBytes = 0L;
+        var entries = 0;
+
+        // Whatever is already at these paths is removed first, without following links, so only entries created here are used
+        deleteWithoutFollowingLinks(libDirPath);
+        deleteWithoutFollowingLinks(lockFilePath);
+        deleteWithoutFollowingLinks(workingDirPath.resolve(PythonRunnerInstaller.SCRATCH_DIR));
+        Files.createDirectories(libDirPath);
 
         try (
-            GzipCompressorInputStream gzis = new GzipCompressorInputStream(stream);
-            TarArchiveInputStream tais = new TarArchiveInputStream(gzis)
+            var gzis = new GzipCompressorInputStream(stream);
+            var tais = new TarArchiveInputStream(gzis)
         ) {
             TarArchiveEntry entry;
             while ((entry = tais.getNextEntry()) != null) {
-                String entryName = entry.getName();
-                Path outputPath;
-
-                if (entryName.equals(ResolvedPythonPackages.REQUIREMENTS_TXT)) {
-                    outputPath = workingDirPath.resolve(getRequirementTxtFilename(hash)).normalize();
-                } else {
-                    outputPath = workingDirPath.resolve(WORKING_DIR_ADDITIONAL_PYTHON_LIB).resolve(entryName).normalize();
+                if (++entries > maxEntries) {
+                    throw new IOException(
+                        "The Python dependencies archive has more than " + maxEntries + " entries. "
+                            + "Reduce the number of dependencies, or use an image with the packages pre-installed."
+                    );
                 }
 
-                // Prevent tar-slip vulnerability
-                if (!outputPath.startsWith(workingDirPath)) {
+                final var entryName = entry.getName();
+                final var lockFile = entryName.equals(ResolvedPythonPackages.REQUIREMENTS_TXT);
+                final var outputPath = lockFile ? lockFilePath : libDirPath.resolve(entryName).normalize();
+
+                // Only regular files and directories are restored, never links
+                if (entry.isSymbolicLink() || entry.isLink() || entry.isCharacterDevice() || entry.isBlockDevice() || entry.isFIFO()) {
+                    logger.trace("Skipping non-regular entry '{}'", entryName);
+                    continue;
+                }
+
+                // The entry must stay inside the working directory (the lock file) or the packages directory
+                if (!(lockFile ? outputPath.startsWith(workingDirPath) : outputPath.startsWith(libDirPath))) {
                     logger.trace("Skipping entry '{}'", entryName);
                     continue;
                 }
 
                 if (entry.isDirectory()) {
-                    Files.createDirectories(outputPath);
+                    createDirectoriesWithoutLinks(workingDirPath, outputPath);
                 } else {
-                    Files.createDirectories(outputPath.getParent());
-                    try (OutputStream os = Files.newOutputStream(outputPath)) {
-                        tais.transferTo(os);
+                    createDirectoriesWithoutLinks(workingDirPath, outputPath.getParent());
+                    try (var os = Files.newOutputStream(outputPath, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                        totalBytes += copyAtMost(tais, os, maxExtractedBytes - totalBytes, maxExtractedBytes);
                     }
                     try {
-                        Files.setPosixFilePermissions(outputPath, UnixModeToPosixFilePermissions.toPosixPermissions(entry.getMode()));
+                        final var view = Files.getFileAttributeView(outputPath, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+                        if (view != null) {
+                            view.setPermissions(UnixModeToPosixFilePermissions.toPosixPermissions(entry.getMode()));
+                        }
                     } catch (UnsupportedOperationException | IOException e) {
                         // File system does not support POSIX permissions (e.g., Windows)
                     }
@@ -273,6 +308,73 @@ public class PythonDependenciesResolver {
             hash,
             version
         );
+    }
+
+    static void deleteWithoutFollowingLinks(final Path path) throws IOException {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        // walkFileTree does not follow links: a link is deleted itself, never its target
+        Files.walkFileTree(path, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(final Path file, final BasicFileAttributes attrs) throws IOException {
+                Files.delete(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(final Path dir, final IOException exc) throws IOException {
+                if (exc != null) {
+                    throw exc;
+                }
+                Files.delete(dir);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    static void removeNonRegularEntries(final Path root) throws IOException {
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(final Path file, final BasicFileAttributes attrs) throws IOException {
+                if (!attrs.isRegularFile()) {
+                    Files.delete(file);
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    // Creates the missing directories one level at a time, and refuses any existing link on the way down from the root.
+    private static void createDirectoriesWithoutLinks(final Path root, final Path directory) throws IOException {
+        var current = root;
+        for (final var name : root.relativize(directory)) {
+            current = current.resolve(name);
+            if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Cannot restore the Python dependencies: '" + current + "' is not a plain directory.");
+                }
+            } else {
+                Files.createDirectory(current);
+            }
+        }
+    }
+
+    private static long copyAtMost(final InputStream in, final OutputStream out, final long limit, final long maxExtractedBytes) throws IOException {
+        final var buffer = new byte[8192];
+        var copied = 0L;
+        int read;
+        while ((read = in.read(buffer)) != -1) {
+            copied += read;
+            if (copied > limit) {
+                throw new IOException(
+                    "The Python dependencies archive is larger than " + (maxExtractedBytes >= (1L << 30) ? (maxExtractedBytes >> 30) + " GiB" : maxExtractedBytes + " bytes") + " once extracted. "
+                        + "Reduce the size of the dependencies, or use an image with the packages pre-installed."
+                );
+            }
+            out.write(buffer, 0, read);
+        }
+        return copied;
     }
 
     protected static String getRequirementTxtFilename(String hash) {

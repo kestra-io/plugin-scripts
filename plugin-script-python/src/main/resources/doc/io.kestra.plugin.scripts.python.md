@@ -8,6 +8,8 @@ Run Python code inline or from files, with full control over dependencies, the c
 
 `taskRunner` controls where the script runs. The default is Docker (isolated container on the local worker). Set it to `Process` to run directly on the worker without a container, or to a [Kubernetes task runner](https://kestra.io/docs/workflow-components/task-runners) to run in a remote cluster.
 
+`dependencies` and `requirementsFile` are installed where the script runs. With the `Process` task runner they are installed on the worker. With any other task runner they are installed inside the task runner, in a separate run before the script (one extra container or pod start on a cache miss). The image must provide `pip` or `uv`, and package index, proxy or TLS settings must come from the task `env` or the image.
+
 When using the `UV` package manager (the default) with the `Process` task runner, Kestra downloads and installs `uv` automatically if it is missing from the worker, verifying the installer's SHA-256 checksum against a pinned, known-good value before executing it. On locked-down or air-gapped workers, disable this download with `uvAutoInstallEnabled: false` and pre-install `uv` on the worker instead (or expose it via the `UV_PATH` environment variable). Use `uvInstallerVersion` / `uvInstallerSha256` to bump the auto-installed `uv` version without waiting for a plugin release.
 
 ## Tasks

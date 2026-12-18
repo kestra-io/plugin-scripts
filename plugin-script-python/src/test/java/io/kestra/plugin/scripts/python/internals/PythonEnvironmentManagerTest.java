@@ -12,7 +12,6 @@ import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
-import io.kestra.plugin.scripts.exec.scripts.models.RunnerType;
 import io.kestra.plugin.scripts.python.Script;
 
 import jakarta.inject.Inject;
@@ -47,7 +46,7 @@ class PythonEnvironmentManagerTest {
         RunContext runContext = mockRunContext(runContextFactory, task, Map.of());
 
         PythonEnvironmentManager manager = new PythonEnvironmentManager(runContext, task);
-        PythonEnvironmentManager.ResolvedPythonEnvironment environment = manager.setup(task.getContainerImage(), null, RunnerType.PROCESS);
+        PythonEnvironmentManager.ResolvedPythonEnvironment environment = manager.setup(task.getContainerImage(), new io.kestra.plugin.core.runner.Process());
 
         assertThat(environment.interpreter(), is(not("python")));
 
@@ -65,7 +64,7 @@ class PythonEnvironmentManagerTest {
         RunContext runContext = mockRunContext(runContextFactory, task, Map.of());
 
         try (MockedConstruction<PythonDependenciesResolver> resolvers = mockConstruction(PythonDependenciesResolver.class)) {
-            new PythonEnvironmentManager(runContext, task).setup(task.getContainerImage(), null, RunnerType.PROCESS);
+            new PythonEnvironmentManager(runContext, task).setup(task.getContainerImage(), new io.kestra.plugin.core.runner.Process());
 
             verifyNoInteractions(resolvers.constructed().getFirst());
         }
@@ -91,7 +90,7 @@ class PythonEnvironmentManagerTest {
         RunContext runContext = mockRunContext(runContextFactory, task, Map.of());
 
         PythonEnvironmentManager manager = new PythonEnvironmentManager(runContext, task);
-        PythonEnvironmentManager.ResolvedPythonEnvironment environment = manager.setup(task.getContainerImage(), null, RunnerType.PROCESS);
+        PythonEnvironmentManager.ResolvedPythonEnvironment environment = manager.setup(task.getContainerImage(), new io.kestra.plugin.core.runner.Process());
 
         assertThat(environment.interpreter(), is(not("python")));
         // A bare PATH-looked-up command name (e.g. "python3") is relative; the UV-managed interpreter is
@@ -117,7 +116,7 @@ class PythonEnvironmentManagerTest {
         var runContext = mockRunContext(runContextFactory, task, Map.of());
         runContext.workingDir().createFile("requirements.txt", fileContent.getBytes(StandardCharsets.UTF_8));
 
-        return new PythonEnvironmentManager(runContext, task).setup(task.getContainerImage(), null, RunnerType.PROCESS);
+        return new PythonEnvironmentManager(runContext, task).setup(task.getContainerImage(), new io.kestra.plugin.core.runner.Process());
     }
 
     @Test
