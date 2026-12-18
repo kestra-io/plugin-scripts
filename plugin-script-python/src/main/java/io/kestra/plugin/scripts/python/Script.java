@@ -420,7 +420,7 @@ public class Script extends AbstractPythonExecScript implements RunnableTask<Scr
         TargetOS os = runContext.render(this.targetOS).as(TargetOS.class).orElse(null);
 
         PythonEnvironmentManager pythonEnvironmentManager = new PythonEnvironmentManager(runContext, this);
-        ResolvedPythonEnvironment pythonEnvironment = pythonEnvironmentManager.setup(containerImage, commands.getTaskRunner());
+        var pythonEnvironment = pythonEnvironmentManager.setup(containerImage, commands.getTaskRunner());
 
         Map<String, String> env = new HashMap<>();
         env.put("PYTHONUNBUFFERED", "true");

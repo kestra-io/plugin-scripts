@@ -30,6 +30,7 @@ import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.core.runner.Process;
 import io.kestra.plugin.scripts.exec.scripts.runners.CommandsWrapper;
 import io.kestra.plugin.scripts.python.internals.PythonRunnerInstaller.PendingInstall;
+import io.kestra.plugin.scripts.runner.docker.Docker;
 
 import static io.kestra.plugin.scripts.python.internals.PythonBasedPlugin.DEFAULT_PYTHON_VERSION;
 
@@ -81,29 +82,27 @@ public class PythonEnvironmentManager {
     }
 
     /**
-     * Resolves the dependencies from the cache, or installs them on the worker for the Process runner.
-     * For any other runner nothing is started on the worker: on a cache miss, the result carries a
-     * {@link PendingInstall} to run with {@link #installInRunner}.
+     * Resolves the dependencies from the cache, or installs them on the worker for the Process runner; any other runner gets a {@link PendingInstall} on a cache miss.
      *
      * @param effectiveRunner the runner the script will run on, as returned by {@link CommandsWrapper#getTaskRunner()}.
      * @param resolveInterpreter whether to resolve the interpreter; when {@code false}, the returned interpreter is {@code null}.
      */
     public ResolvedPythonEnvironment setup(final Property<String> containerImage, final TaskRunner<?> effectiveRunner,
         final boolean resolveInterpreter) throws IllegalVariableEvaluationException, IOException {
-        final boolean onWorker = effectiveRunner instanceof Process;
+        final var onWorker = effectiveRunner instanceof Process;
         this.installedInRunner = !onWorker;
         this.cacheImage = onWorker ? null : imageOf(effectiveRunner, containerImage);
 
-        List<String> requirements = new ArrayList<>(runContext.render(plugin.getDependencies()).asList(String.class));
+        var requirements = new ArrayList<>(runContext.render(plugin.getDependencies()).asList(String.class));
         final var rRequirementsFile = runContext.render(plugin.getRequirementsFile()).as(String.class).orElse(null);
         if (rRequirementsFile != null) {
             requirements.addAll(RequirementsFileParser.parse(new RequirementsFileLoader(runContext).load(rRequirementsFile)));
         }
 
-        final PythonDependenciesResolver resolver = newResolver();
+        final var resolver = newResolver();
 
         // Probing the local Python spawns several processes, so only do it when the version is used.
-        final boolean needsTargetPythonVersion = pythonVersion != null || !requirements.isEmpty();
+        final var needsTargetPythonVersion = pythonVersion != null || !requirements.isEmpty();
         String targetPythonVersion = null;
         if (needsTargetPythonVersion) {
             final var declared = getTargetPythonVersion(containerImage, onWorker);
@@ -116,8 +115,8 @@ public class PythonEnvironmentManager {
         ResolvedPythonPackages resolvedPythonPackages = null;
         PendingInstall pendingInstall = null;
         if (!requirements.isEmpty()) {
-            final String hash = resolver.getRequirementsHashKey(targetPythonVersion, requirements);
-            final long metricCacheDownloadStart = System.currentTimeMillis();
+            final var hash = resolver.getRequirementsHashKey(targetPythonVersion, requirements);
+            final var metricCacheDownloadStart = System.currentTimeMillis();
 
             Optional<InputStream> cacheFile = isDependencyCacheEnabled ? runContext.storage().getCacheFile(getCacheKey(), hash) : Optional.empty();
 
@@ -170,10 +169,7 @@ public class PythonEnvironmentManager {
         return new ResolvedPythonEnvironment(cached, resolvedPythonPackages, pythonInterpreter, pendingInstall);
     }
 
-    /**
-     * Runs the pending install in the task runner of the given commands, restores the packages on the worker
-     * and fills the cache right away. Does nothing when there is nothing to install.
-     */
+    /** Runs the pending install in the task runner, restores the packages on the worker and fills the cache; does nothing without a pending install. */
     public ResolvedPythonEnvironment installInRunner(final ResolvedPythonEnvironment environment, final CommandsWrapper commands,
         final Consumer<TaskRunner<?>> onInstallRunner) throws Exception {
         final var pending = environment.pendingInstall();
@@ -181,7 +177,7 @@ public class PythonEnvironmentManager {
             return environment;
         }
 
-        final long start = System.currentTimeMillis();
+        final var start = System.currentTimeMillis();
         final Path archive;
         try {
             archive = new PythonRunnerInstaller(runContext).install(commands, pending, packageManager, onInstallRunner);
@@ -218,8 +214,7 @@ public class PythonEnvironmentManager {
         return new ResolvedPythonEnvironment(false, packages, environment.interpreter(), null);
     }
 
-    // With a mounted working directory the install run may leave links behind: the worker writes in this
-    // directory next, so only regular files and directories are kept.
+    // The install run may leave links in a mounted working directory, where the worker writes next
     void cleanUpWorkingDirectory() throws IOException {
         PythonDependenciesResolver.removeNonRegularEntries(runContext.workingDir().path());
     }
@@ -233,9 +228,7 @@ public class PythonEnvironmentManager {
         return workingDir.getFileName().toString();
     }
 
-    /**
-     * The task timeout covers the install run and the main run together: the main run gets what is left.
-     */
+    // The task timeout covers the install run and the main run together
     public CommandsWrapper withRemainingTimeout(final CommandsWrapper commands) {
         final var timeout = commands.getTimeout();
         if (timeout == null || installElapsed.isZero()) {
@@ -268,8 +261,7 @@ public class PythonEnvironmentManager {
         return cacheKey(plugin.getType(), installedInRunner, cacheImage);
     }
 
-    // Packages built in a runner and on the worker target different interpreters and libc, and packages built in an image
-    // target that image: none of them share an entry.
+    // Packages built on the worker, in a runner or in a given image target different interpreters: they never share an entry
     static String cacheKey(final String pluginType, final boolean installedInRunner, final String image) {
         final var location = installedInRunner ? "runner" + (image == null ? "" : "-" + sha256Prefix(image)) : "worker";
         return "python-dependencies-v" + CACHE_FORMAT_VERSION + "-" + location + "-" + pluginType;
@@ -285,10 +277,23 @@ public class PythonEnvironmentManager {
 
     // The image of the runner itself wins over the task one, like when the runner starts.
     private String imageOf(final TaskRunner<?> runner, final Property<String> containerImage) throws IllegalVariableEvaluationException {
-        if (runner != null && JacksonMapper.ofJson().valueToTree(runner).path("image") instanceof TextNode image && !image.asText().isBlank()) {
-            return runContext.render(image.asText());
+        final var runnerImage = runnerImage(runner);
+        if (runnerImage != null && !runnerImage.isBlank()) {
+            return runContext.render(runnerImage);
         }
         return runContext.render(containerImage).as(String.class).orElse(null);
+    }
+
+    // Runners that are not on the classpath (cloud runners) are only known by their serialized form.
+    private String runnerImage(final TaskRunner<?> runner) {
+        if (runner instanceof Docker docker) {
+            return docker.getImage();
+        }
+        if (runner != null && JacksonMapper.ofJson().valueToTree(runner).path("image") instanceof TextNode image) {
+            return image.asText();
+        }
+        runContext.logger().debug("The task runner has no `image` property: the container image of the task is used for the dependency cache key");
+        return null;
     }
 
     private String logAndGetPythonDefaultVersion() {
@@ -317,10 +322,7 @@ public class PythonEnvironmentManager {
         return isDependencyCacheEnabled;
     }
 
-    /**
-     * Fills the cache once the script succeeded, for packages installed on the worker. Packages installed in the
-     * runner are uploaded right after the install.
-     */
+    // Packages installed in the runner are uploaded right after the install instead
     public void uploadCacheAfterRun(final ResolvedPythonEnvironment environment) {
         if (isDependencyCacheEnabled && environment.packages() != null && !environment.cached() && !installedInRunner) {
             uploadCache(runContext, environment.packages());
@@ -390,9 +392,7 @@ public class PythonEnvironmentManager {
             this(cached, packages, interpreter, null);
         }
 
-        /**
-         * @return where the packages are, or will be once installed; {@code null} without dependencies.
-         */
+        /** @return where the packages are, or will be once installed; {@code null} without dependencies. */
         public Path packagesPath() {
             if (packages != null) {
                 return packages.path();

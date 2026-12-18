@@ -7,6 +7,7 @@ import io.kestra.plugin.scripts.python.internals.StubTaskRunner;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 class InstallRunnerKillTest {
 
@@ -46,5 +47,31 @@ class InstallRunnerKillTest {
         task.kill();
 
         assertThat(installRunner.kills(), is(0));
+    }
+
+    @Test
+    void shouldKillTheInstallRunnerOnlyOnce() {
+        var task = task();
+        var installRunner = new StubTaskRunner();
+
+        task.registerInstallRunner(installRunner);
+        task.kill();
+        task.kill();
+
+        assertThat(installRunner.kills(), is(1));
+    }
+
+    @Test
+    void shouldNotThrowWhenTheInstallRunnerFailsToKill() {
+        var task = task();
+        var failing = new StubTaskRunner();
+        StubTaskRunner.killFailure = true;
+        try {
+            task.registerInstallRunner(failing);
+            assertDoesNotThrow(task::kill);
+            assertDoesNotThrow(() -> task.registerInstallRunner(failing));
+        } finally {
+            StubTaskRunner.reset();
+        }
     }
 }

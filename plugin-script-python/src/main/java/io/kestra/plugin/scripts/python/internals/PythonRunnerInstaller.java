@@ -12,6 +12,8 @@ import java.util.Deque;
 import java.util.List;
 import java.util.function.Consumer;
 
+import org.slf4j.Logger;
+
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import io.kestra.core.exceptions.KestraRuntimeException;
@@ -24,12 +26,10 @@ import io.kestra.core.models.tasks.runners.TaskRunnerResult;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.scripts.exec.scripts.runners.CommandsWrapper;
+import io.kestra.plugin.scripts.runner.docker.Docker;
 
 /**
- * Installs the Python dependencies through the configured task runner, as a dedicated run before the main one.
- * <p>
- * The install run writes everything under a scratch directory, packs the packages and the lock file in an archive
- * with the layout of {@link ResolvedPythonPackages#toZippedArchive}, and only that archive is brought back.
+ * Installs the Python dependencies in the task runner, in a dedicated run before the main one, and brings back only an archive of the packages.
  */
 public class PythonRunnerInstaller {
 
@@ -60,17 +60,14 @@ public class PythonRunnerInstaller {
     }
 
     /**
-     * Runs the install in the task runner of the given commands.
-     * <p>
-     * A runner kills itself when a run ends, so it cannot serve a second run: the install gets its own copy, handed to
-     * {@code onInstallRunner} so that killing the task can stop it, and handed {@code null} once the install run is over.
+     * Runs the install on its own copy of the runner, handed to {@code onInstallRunner} (then {@code null} once over) so that a kill can stop it.
      *
-     * @return the archive, downloaded in the working directory. The caller owns it and must delete it.
+     * @return the archive downloaded in the working directory, which the caller must delete.
      */
     public Path install(final CommandsWrapper commands, final PendingInstall pending, final PackageManagerType packageManager,
         final Consumer<TaskRunner<?>> onInstallRunner) throws Exception {
         final var runner = commands.getTaskRunner();
-        final var installRunner = copy(runner);
+        final var installRunner = copy(runner, runContext.logger());
         onInstallRunner.accept(installRunner);
         final var workingDir = runContext.workingDir().path();
         final var targetOS = commands.getTargetOS() == null ? TargetOS.AUTO : commands.getTargetOS();
@@ -121,14 +118,19 @@ public class PythonRunnerInstaller {
     }
 
     // Same round trip as for a task runner declared in a flow, which yields a runner with no run state.
-    static TaskRunner<?> copy(final TaskRunner<?> runner) throws IOException {
+    static TaskRunner<?> copy(final TaskRunner<?> runner, final Logger logger) throws IOException {
         final var mapper = JacksonMapper.ofJson();
         final var tree = mapper.valueToTree(runner);
-        if (tree instanceof ObjectNode node) {
-            // The install run must not leave a container or pod that the main run could resume.
-            if (node.has("delete")) {
-                node.put("delete", true);
-            }
+        // The install run must not leave a container or pod that the main run could resume.
+        if (runner instanceof Docker) {
+            final var copy = (Docker) mapper.treeToValue(tree, runner.getClass());
+            return copy.toBuilder().delete(Property.ofValue(true)).build();
+        }
+        // Runners that are not on the classpath (cloud runners) are only known by their serialized form.
+        if (tree instanceof ObjectNode node && node.has("delete")) {
+            node.put("delete", true);
+        } else {
+            logger.debug("The task runner '{}' has no `delete` property: its install run may keep its container or pod", runner.getType());
         }
         return mapper.treeToValue(tree, runner.getClass());
     }
@@ -149,8 +151,7 @@ public class PythonRunnerInstaller {
     }
 
     private KestraRuntimeException installFailed(final int exitCode, final InstallLogConsumer logs) {
-        var output = PythonDependenciesResolver.redactCredentials(logs.tail());
-        runContext.logger().error("Installing Python dependencies inside the task runner failed with exit code {}:\n{}", exitCode, output);
+        final var output = PythonDependenciesResolver.redactCredentials(logs.tail());
         return new KestraRuntimeException(
             "Installing Python dependencies inside the task runner failed (exit " + exitCode + "). "
                 + "The image must provide `pip` or `uv`, and network or index settings must be passed through `env` or the image."
@@ -162,9 +163,6 @@ public class PythonRunnerInstaller {
         return runner.toAbsolutePath(runContext, commands, relativePath, targetOS);
     }
 
-    /**
-     * Builds the interpreter and script of the install run. Paths are the ones seen from inside the task runner.
-     */
     static List<String> buildCommands(final TargetOS targetOS, final boolean preferUv, final String scratchDir, final String requirementsIn,
         final String archiveScript, final String archive) {
         return targetOS == TargetOS.WINDOWS
@@ -223,10 +221,7 @@ public class PythonRunnerInstaller {
         return "'" + value.replace("'", "''") + "'";
     }
 
-    /**
-     * Keeps the tail of the install output for the error message. It never interprets output markers,
-     * so nothing printed by the install ends up in the task outputs.
-     */
+    // Never interprets output markers, so nothing printed by the install ends up in the task outputs.
     private static class InstallLogConsumer extends AbstractLogConsumer {
         private final RunContext runContext;
         private final Deque<String> tail = new ArrayDeque<>();

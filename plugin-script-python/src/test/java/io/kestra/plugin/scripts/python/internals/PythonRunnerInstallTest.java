@@ -248,14 +248,14 @@ class PythonRunnerInstallTest {
         var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
         var docker = Docker.builder().type(Docker.class.getName()).delete(Property.ofValue(false)).build();
 
-        var copy = (Docker) PythonRunnerInstaller.copy(docker);
+        var copy = (Docker) PythonRunnerInstaller.copy(docker, runContext.logger());
 
         assertThat(copy, is(not(sameInstance(docker))));
         assertThat(runContext.render(copy.getDelete()).as(Boolean.class).orElseThrow(), is(true));
         assertThat(runContext.render(docker.getDelete()).as(Boolean.class).orElseThrow(), is(false));
 
         var process = Process.builder().type(Process.class.getName()).build();
-        var processCopy = PythonRunnerInstaller.copy(process);
+        var processCopy = PythonRunnerInstaller.copy(process, runContext.logger());
         var mapper = JacksonMapper.ofJson();
         assertThat(mapper.valueToTree(processCopy), equalTo(mapper.valueToTree(process)));
         assertThat(mapper.valueToTree(processCopy).has("delete"), is(false));
@@ -395,7 +395,7 @@ class PythonRunnerInstallTest {
     void shouldKeepResumeOnTheInstallCopy() throws Exception {
         var runContext = mockRunContext(runContextFactory, task().build(), Map.of());
 
-        var copy = (Docker) PythonRunnerInstaller.copy(Docker.builder().type(Docker.class.getName()).build());
+        var copy = (Docker) PythonRunnerInstaller.copy(Docker.builder().type(Docker.class.getName()).build(), runContext.logger());
 
         assertThat(runContext.render(copy.getResume()).as(Boolean.class).orElseThrow(), is(true));
     }

@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.slf4j.LoggerFactory;
+
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import io.kestra.core.models.property.Property;
@@ -69,23 +71,30 @@ public abstract class AbstractPythonExecScript extends AbstractExecScript implem
     @ToString.Exclude
     private final AtomicBoolean killed = new AtomicBoolean(false);
 
-    /**
-     * Registers the runner of the install run, or {@code null} once that run is over.
-     */
     protected void registerInstallRunner(final TaskRunner<?> runner) {
         installRunner.set(runner);
         if (runner != null && killed.get()) {
-            runner.kill();
+            killQuietly(runner);
         }
     }
 
     @Override
     public void kill() {
-        killed.set(true);
-        super.kill();
-        final var runner = installRunner.get();
-        if (runner != null) {
+        if (killed.compareAndSet(false, true)) {
+            super.kill();
+            final var runner = installRunner.get();
+            if (runner != null) {
+                killQuietly(runner);
+            }
+        }
+    }
+
+    // kill() must never throw: the worker kill path would not reach the other resources
+    private static void killQuietly(final TaskRunner<?> runner) {
+        try {
             runner.kill();
+        } catch (Exception e) {
+            LoggerFactory.getLogger(AbstractPythonExecScript.class).warn("Could not kill the task runner of the Python dependencies install", e);
         }
     }
 }

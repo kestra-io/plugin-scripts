@@ -18,15 +18,13 @@ import io.kestra.core.models.tasks.runners.TaskRunnerDetailResult;
 import io.kestra.core.models.tasks.runners.TaskRunnerResult;
 import io.kestra.core.runners.RunContext;
 
-/**
- * A runner that does not run anything: it can leave a link in the working directory like a shared mount would,
- * then returns a valid packages archive (or fails), and counts the kills it receives.
- */
+// Leaves a link in the working directory like a shared mount would, then returns a valid packages archive (or fails), and counts the kills.
 public class StubTaskRunner extends TaskRunner<TaskRunnerDetailResult> {
     // The install runs on a copy of the runner, so the behavior is configured statically.
     public static volatile int exitCode = 0;
     public static volatile String linkName;
     public static volatile Path linkTarget;
+    public static volatile boolean killFailure;
 
     private final AtomicInteger kills = new AtomicInteger();
 
@@ -34,6 +32,7 @@ public class StubTaskRunner extends TaskRunner<TaskRunnerDetailResult> {
         exitCode = 0;
         linkName = null;
         linkTarget = null;
+        killFailure = false;
     }
 
     public int kills() {
@@ -43,6 +42,9 @@ public class StubTaskRunner extends TaskRunner<TaskRunnerDetailResult> {
     @Override
     public void kill() {
         kills.incrementAndGet();
+        if (killFailure) {
+            throw new IllegalStateException("kill failed");
+        }
         super.kill();
     }
 

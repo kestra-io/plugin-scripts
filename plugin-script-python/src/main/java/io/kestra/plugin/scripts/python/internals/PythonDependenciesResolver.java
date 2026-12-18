@@ -248,8 +248,7 @@ public class PythonDependenciesResolver {
         var totalBytes = 0L;
         var entries = 0;
 
-        // Only regular files and directories created here are used: whatever is already at these paths is removed
-        // first, without following links.
+        // Whatever is already at these paths is removed first, without following links, so only entries created here are used
         deleteWithoutFollowingLinks(libDirPath);
         deleteWithoutFollowingLinks(lockFilePath);
         deleteWithoutFollowingLinks(workingDirPath.resolve(PythonRunnerInstaller.SCRATCH_DIR));
@@ -334,10 +333,6 @@ public class PythonDependenciesResolver {
         });
     }
 
-    /**
-     * Deletes everything under the root that is neither a regular file nor a directory (links, pipes, sockets, devices).
-     * Links are deleted themselves, never followed. Run after a task runner shared the directory, before the worker writes in it.
-     */
     static void removeNonRegularEntries(final Path root) throws IOException {
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             @Override
