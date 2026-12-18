@@ -703,10 +703,6 @@ public class PythonDependenciesResolver {
         return localCacheDir.resolve("uv").toString();
     }
 
-    private void logStream(InputStream stream, boolean isStdErr) {
-        logStream(stream, isStdErr, null);
-    }
-
     private void logStream(InputStream stream, boolean isStdErr, Consumer<String> listener) {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream))) {
             String line;
