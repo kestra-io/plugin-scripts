@@ -18,4 +18,5 @@ dependencies {
     testImplementation project(path: ':plugin-script', configuration: 'testOutput')
     testImplementation group: "io.kestra", name: "scheduler", version: kestraVersion
     testImplementation group: "io.kestra", name: "worker", version: kestraVersion
+    testImplementation group: 'com.github.docker-java', name: 'docker-java'
 }

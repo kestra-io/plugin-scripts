@@ -20,6 +20,10 @@ public interface PythonBasedPlugin extends Plugin {
         title = "Python package dependencies",
         description = """
             List of pip-compatible package specifiers (e.g. `pandas==2.0.0`, `requests>=2.28`) installed via the configured package manager before script execution.
+
+            With the `Process` runner, the packages are installed on the worker, where the script runs. With any other runner (Docker, Kubernetes, cloud batch services, ...), \
+            they are installed inside the task runner, in a separate run before the script, using the same image, `env` and network. \
+            The image must provide `pip` or `uv`, and package index, proxy or TLS settings must come from `env` or the image.
             """
     )
     @PluginProperty(group = "advanced")
@@ -34,6 +38,8 @@ public interface PythonBasedPlugin extends Plugin {
             or a relative path such as `requirements.txt`, looked up first in the task working directory and then in the namespace files of the flow's namespace. \
             Absolute paths, `file://` URIs and paths leaving the working directory are rejected. \
             Files fetched through `namespaceFiles.namespaces` are not looked up: reference them with `nsfile://other.namespace/...`.
+
+            The packages are installed where the script runs: on the worker with the `Process` runner, inside the task runner with any other runner.
 
             When `dependencies` is also set, both lists are merged. The dependency cache key is computed from the resulting list and the Python version, \
             so editing the file invalidates the cache. The content of the file is not rendered as a template.
@@ -57,24 +63,31 @@ public interface PythonBasedPlugin extends Plugin {
 
     @Schema(
         title = "Enable Python dependency caching",
-        description = "When enabled, Python dependencies will be cached across task executions. This locks dependency versions and speeds up subsequent runs by avoiding redundant installations."
+        description = """
+            When enabled, Python dependencies will be cached across task executions. This locks dependency versions and speeds up subsequent runs by avoiding redundant installations. \
+            Entries installed on the worker (`Process` runner) and entries installed inside the task runner are cached separately, and entries installed inside the task runner are also separate per container image. \
+            With a runner other than `Process`, the cache is filled right after a successful install, and a cache hit skips the install run.
+            """
     )
     @PluginProperty(group = "advanced")
     Property<Boolean> getDependencyCacheEnabled();
 
     @Schema(
         title = "Package manager for Python dependencies",
-        description = "Package manager to use for installing Python dependencies. " +
-            "Options: 'UV' (default), 'PIP'. " +
-            "UV automatically falls back to PIP if not available.",
+        description = """
+            Package manager to use for installing Python dependencies. Options: 'UV' (default), 'PIP'. \
+            UV automatically falls back to PIP if not available. \
+            With a runner other than `Process`, the install runs inside the task runner: `UV` is used when the image provides `uv`, otherwise `pip`, and the image must provide one of them.
+            """,
         allowableValues = { "PIP", "UV" }
     )
     @PluginProperty(group = "advanced")
     Property<PackageManagerType> getPackageManager();
 
     @Schema(
-        title = "Whether to automatically download and install 'uv' when it is missing from the worker",
+        title = "Whether to automatically download and install 'uv' when it is missing from the worker (`Process` runner only)",
         description = """
+            Only applies to the `Process` runner, where the dependencies are installed on the worker. With any other runner the install runs inside the task runner and this property is ignored. \
             When enabled (default), if 'uv' cannot be found on the worker, it is downloaded from a pinned, checksum-verified \
             installer and installed automatically. Disable this on locked-down or air-gapped workers where remote downloads are not allowed; \
             in that case, 'uv' must be pre-installed on the worker (or exposed via the 'UV_PATH' environment variable). When disabled and \
@@ -85,9 +98,9 @@ public interface PythonBasedPlugin extends Plugin {
     Property<Boolean> getUvAutoInstallEnabled();
 
     @Schema(
-        title = "The pinned version of 'uv' to download when it is missing from the worker",
+        title = "The pinned version of 'uv' to download when it is missing from the worker (`Process` runner only)",
         description = """
-            Only used when 'uvAutoInstallEnabled' is true and 'uv' cannot be found on the worker. \
+            Only applies to the `Process` runner. Only used when 'uvAutoInstallEnabled' is true and 'uv' cannot be found on the worker. \
             Defaults to a version bundled with this plugin. Override this to bump the auto-installed 'uv' version \
             without waiting for a plugin release; when doing so, also set 'uvInstallerSha256' to the matching checksum.
             """
@@ -96,9 +109,9 @@ public interface PythonBasedPlugin extends Plugin {
     Property<String> getUvInstallerVersion();
 
     @Schema(
-        title = "The expected SHA-256 checksum of the pinned 'uv' installer script",
+        title = "The expected SHA-256 checksum of the pinned 'uv' installer script (`Process` runner only)",
         description = """
-            Used to verify the integrity of the installer downloaded from `https://astral.sh/uv/<uvInstallerVersion>/install.sh` \
+            Only applies to the `Process` runner. Used to verify the integrity of the installer downloaded from `https://astral.sh/uv/<uvInstallerVersion>/install.sh` \
             before executing it. Defaults to the checksum matching the bundled 'uvInstallerVersion'. Override this together with \
             'uvInstallerVersion' when bumping the pinned 'uv' version. The download is rejected and the task fails if the checksums \
             do not match — it never falls back to executing an unverified installer or degrades to PIP.
