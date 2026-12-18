@@ -13,9 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -43,6 +41,7 @@ import io.kestra.plugin.scripts.exec.scripts.models.RunnerType;
 import io.kestra.plugin.scripts.exec.scripts.runners.CommandsWrapper;
 import io.kestra.plugin.scripts.python.Script;
 import io.kestra.plugin.scripts.runner.docker.Docker;
+import io.kestra.plugin.scripts.runner.docker.DockerService;
 
 import jakarta.inject.Inject;
 
@@ -73,60 +72,25 @@ class PythonRunnerInstallTest {
         dockerRunContexts.add(runContext);
     }
 
-    // A runner configured to keep its containers, or a failed run, leaves them (and their volumes) on the machine.
-    // Best effort: the cleanup never fails or hangs a test.
+    // A runner configured to keep its containers, or a failed run, leaves them (and their volumes) on the machine. Best effort: never fails a test.
     @AfterEach
     void removeDockerResources() {
         for (var runContext : dockerRunContexts) {
-            var filters = new ArrayList<String>();
-            ScriptService.labels(runContext, "kestra.io/").forEach((key, value) -> {
-                filters.add("--filter");
-                filters.add("label=" + key + "=" + value);
-            });
-            removeAll(List.of("docker", "ps", "-aq"), filters, List.of("docker", "rm", "-f"));
-            removeAll(List.of("docker", "volume", "ls", "-q"), filters, List.of("docker", "volume", "rm", "-f"));
+            var labels = ScriptService.labels(runContext, "kestra.io/").entrySet().stream().map(entry -> entry.getKey() + "=" + entry.getValue()).toList();
+            // Without a filter the listing would match every container of the machine
+            if (labels.isEmpty()) {
+                continue;
+            }
+            try (var client = DockerService.client(runContext, null, null, null, null)) {
+                client.listContainersCmd().withShowAll(true).withLabelFilter(labels).exec()
+                    .forEach(container -> client.removeContainerCmd(container.getId()).withForce(true).withRemoveVolumes(true).exec());
+                client.listVolumesCmd().withFilter("label", labels).exec().getVolumes()
+                    .forEach(volume -> client.removeVolumeCmd(volume.getName()).exec());
+            } catch (Exception e) {
+                System.err.println("Could not clean up the Docker resources of the test: " + e.getMessage());
+            }
         }
         dockerRunContexts.clear();
-    }
-
-    private static void removeAll(List<String> list, List<String> filters, List<String> remove) {
-        // Without a filter the listing would match every container of the machine
-        if (filters.isEmpty()) {
-            return;
-        }
-        try {
-            var listCommand = new ArrayList<>(list);
-            listCommand.addAll(filters);
-            var listing = run(listCommand);
-            if (listing == null) {
-                return;
-            }
-            var ids = listing.lines().filter(line -> !line.isBlank()).toList();
-            if (!ids.isEmpty()) {
-                var removeCommand = new ArrayList<>(remove);
-                removeCommand.addAll(ids);
-                run(removeCommand);
-            }
-        } catch (Exception e) {
-            System.err.println("Could not clean up the Docker resources of the test: " + e.getMessage());
-        }
-    }
-
-    // Returns stdout, or null when the command failed or timed out. Stderr is discarded.
-    private static String run(List<String> command) throws Exception {
-        var process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start();
-        var stdout = CompletableFuture.supplyAsync(() -> {
-            try {
-                return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            } catch (IOException e) {
-                return "";
-            }
-        });
-        if (!process.waitFor(30, TimeUnit.SECONDS)) {
-            process.destroyForcibly();
-            return null;
-        }
-        return process.exitValue() == 0 ? stdout.get(5, TimeUnit.SECONDS) : null;
     }
 
     private Script.ScriptBuilder<?, ?> task() {
