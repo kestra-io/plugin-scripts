@@ -10,9 +10,9 @@ import org.junit.jupiter.api.Test;
 
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.conditions.ConditionContext;
+import io.kestra.core.scheduler.model.TriggerState;
 import io.kestra.core.models.executions.Execution;
 import io.kestra.core.models.property.Property;
-import io.kestra.core.models.triggers.Trigger;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.utils.IdUtils;
 import io.kestra.core.utils.TestsUtils;
@@ -71,12 +71,12 @@ class CommandsTriggerTest {
             .commands(Property.ofValue(List.of("exit 1")))
             .build();
 
-        Map.Entry<ConditionContext, Trigger> context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
+        Map.Entry<ConditionContext, TriggerState> context = TestsUtils.mockTrigger(runContextFactory, trigger);
+        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue().context());
         assertThat(execution.isPresent(), is(true));
         assertThat(execution.get().getTrigger().getVariables().get("exitCode"), is(1));
 
-        Optional<Execution> secondExecution = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> secondExecution = trigger.evaluate(context.getKey(), context.getValue().context());
         assertThat(secondExecution.isPresent(), is(false));
     }
 
@@ -98,8 +98,8 @@ class CommandsTriggerTest {
             )
             .build();
 
-        Map.Entry<ConditionContext, Trigger> context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
+        Map.Entry<ConditionContext, TriggerState> context = TestsUtils.mockTrigger(runContextFactory, trigger);
+        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue().context());
         assertThat(execution.isPresent(), is(true));
 
         @SuppressWarnings("unchecked")

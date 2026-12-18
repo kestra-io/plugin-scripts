@@ -45,7 +45,7 @@ class ScriptTriggerEvaluateTest {
         ScriptTrigger trigger = trigger("script-exit1", "System.Environment.Exit(1);");
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue().context());
 
         assertThat(execution.isPresent(), is(true));
 
@@ -60,7 +60,7 @@ class ScriptTriggerEvaluateTest {
         ScriptTrigger trigger = trigger("script-exit0", "System.Console.WriteLine(\"ok\");");
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue().context());
 
         assertThat(execution.isPresent(), is(false));
     }
@@ -70,13 +70,13 @@ class ScriptTriggerEvaluateTest {
         ScriptTrigger trigger = trigger("script-edge", "System.Environment.Exit(1);");
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> first = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> first = trigger.evaluate(context.getKey(), context.getValue().context());
         assertThat("first poll should fire", first.isPresent(), is(true));
 
         // The next poll runs on a copy that went through the worker's serialize/deserialize round trip.
         ScriptTrigger nextPoll = JacksonMapper.ofJson().readValue(JacksonMapper.ofJson().writeValueAsString(trigger), ScriptTrigger.class);
         context = TestsUtils.mockTrigger(runContextFactory, nextPoll);
-        Optional<Execution> second = nextPoll.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> second = nextPoll.evaluate(context.getKey(), context.getValue().context());
         assertThat("edge mode should suppress the repeat", second.isPresent(), is(false));
     }
 }

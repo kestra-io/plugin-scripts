@@ -21,14 +21,14 @@ import io.kestra.core.models.executions.AbstractMetricEntry;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTaskException;
 import io.kestra.core.models.tasks.runners.TargetOS;
+import io.kestra.core.models.tasks.runners.TaskRunner;
+import io.kestra.plugin.scripts.runner.docker.Docker;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.storages.StorageInterface;
 import io.kestra.core.tenant.TenantService;
 import io.kestra.core.utils.TestsUtils;
 import io.kestra.plugin.core.runner.Process;
-import io.kestra.plugin.scripts.exec.scripts.models.DockerOptions;
-import io.kestra.plugin.scripts.exec.scripts.models.RunnerType;
 import io.kestra.plugin.scripts.exec.scripts.models.ScriptOutput;
 import io.kestra.plugin.scripts.python.internals.PythonEnvironmentManager.ResolvedPythonEnvironment;
 import io.kestra.plugin.scripts.python.internals.ResolvedPythonPackages;
@@ -50,19 +50,18 @@ class ScriptTest {
 
     static Stream<Arguments> source() {
         return Stream.of(
-            Arguments.of(RunnerType.DOCKER, DockerOptions.builder().image("python:3.13").build()),
-            Arguments.of(RunnerType.PROCESS, DockerOptions.builder().build())
+            Arguments.of(Docker.builder().type(Docker.class.getName()).image("python:3.13").build()),
+            Arguments.of(Process.builder().type(Process.class.getName()).build())
         );
     }
 
     @ParameterizedTest
     @MethodSource("source")
-    void task(RunnerType runner, DockerOptions dockerOptions) throws Exception {
+    void task(TaskRunner<?> taskRunner) throws Exception {
         Script python = Script.builder()
             .id("python-script-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .docker(dockerOptions)
-            .runner(runner)
+            .taskRunner(taskRunner)
             .script(Property.ofValue("print('::{\"outputs\": {\"extract\":\"hello world\"}}::')"))
             .build();
 
@@ -76,12 +75,11 @@ class ScriptTest {
 
     @ParameterizedTest
     @MethodSource("source")
-    void failed(RunnerType runner, DockerOptions dockerOptions) {
+    void failed(TaskRunner<?> taskRunner) {
         Script python = Script.builder()
             .id("python-script-failed-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .docker(dockerOptions)
-            .runner(runner)
+            .taskRunner(taskRunner)
             .script(Property.ofValue("import sys; sys.exit(1)"))
             .build();
 
@@ -100,7 +98,7 @@ class ScriptTest {
         var python = Script.builder()
             .id("python-script-requirements-file-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .runner(RunnerType.PROCESS)
+            .taskRunner(Process.builder().type(Process.class.getName()).build())
             .pythonVersion(Property.ofValue("3.13"))
             .requirementsFile(Property.ofValue("requirements.txt"))
             .script(Property.ofValue("import six;print('::{\"outputs\": {\"extract\":\"' + six.__version__ + '\"}}::')"))
@@ -116,12 +114,11 @@ class ScriptTest {
 
     @ParameterizedTest
     @MethodSource("source")
-    void requirements(RunnerType runner, DockerOptions dockerOptions) throws Exception {
+    void requirements(TaskRunner<?> taskRunner) throws Exception {
         Script python = Script.builder()
             .id("python-script-requirements-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .docker(dockerOptions)
-            .runner(runner)
+            .taskRunner(taskRunner)
             .script(
                 Property.ofValue(
                     "import requests;" +
@@ -148,12 +145,11 @@ class ScriptTest {
 
     @ParameterizedTest
     @MethodSource("source")
-    void shouldExecScriptGivenDependency(RunnerType runner, DockerOptions dockerOptions) throws Exception {
+    void shouldExecScriptGivenDependency(TaskRunner<?> taskRunner) throws Exception {
         Script python = Script.builder()
             .id("python-script-deps-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .docker(dockerOptions)
-            .runner(runner)
+            .taskRunner(taskRunner)
             .dependencies(Property.ofValue(List.of("kestra", "pandas")))
             .dependencyCacheEnabled(Property.ofValue(false))
             .pythonVersion(Property.ofValue("3.13"))
@@ -184,7 +180,7 @@ class ScriptTest {
 
     @ParameterizedTest
     @MethodSource("source")
-    void inputs(RunnerType runner, DockerOptions dockerOptions) throws Exception {
+    void inputs(TaskRunner<?> taskRunner) throws Exception {
         URI put = storageInterface.put(
             TenantService.MAIN_TENANT,
             null,
@@ -198,8 +194,7 @@ class ScriptTest {
         Script python = Script.builder()
             .id("python-script-inputs-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .docker(dockerOptions)
-            .runner(runner)
+            .taskRunner(taskRunner)
             .script(
                 Property.ofValue(
                     "import os\n" +
@@ -219,12 +214,11 @@ class ScriptTest {
 
     @ParameterizedTest
     @MethodSource("source")
-    void multiline(RunnerType runner, DockerOptions dockerOptions) throws Exception {
+    void multiline(TaskRunner<?> taskRunner) throws Exception {
         Script python = Script.builder()
             .id("python-script-multiline-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .docker(dockerOptions)
-            .runner(runner)
+            .taskRunner(taskRunner)
             .script(
                 Property.ofValue(
                     "from kestra import Kestra\n" +
@@ -252,12 +246,11 @@ class ScriptTest {
 
     @ParameterizedTest
     @MethodSource("source")
-    void emptyScript(RunnerType runner, DockerOptions dockerOptions) throws Exception {
+    void emptyScript(TaskRunner<?> taskRunner) throws Exception {
         Script python = Script.builder()
             .id("python-empty-script-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .docker(dockerOptions)
-            .runner(runner)
+            .taskRunner(taskRunner)
             .beforeCommands(
                 Property.ofValue(
                     List.of(
@@ -277,12 +270,11 @@ class ScriptTest {
 
     @ParameterizedTest
     @MethodSource("source")
-    void kestraLibs(RunnerType runner, DockerOptions dockerOptions) throws Exception {
+    void kestraLibs(TaskRunner<?> taskRunner) throws Exception {
         Script python = Script.builder()
             .id("python-kestra-libs-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .docker(dockerOptions)
-            .runner(runner)
+            .taskRunner(taskRunner)
             .script(
                 Property.ofValue(
                     "from kestra import Kestra\n" +
@@ -335,15 +327,14 @@ class ScriptTest {
 
     @ParameterizedTest
     @MethodSource("source")
-    void pebbleLiterals(RunnerType runner, DockerOptions dockerOptions) throws Exception {
+    void pebbleLiterals(TaskRunner<?> taskRunner) throws Exception {
         // Pebble renders boolean/null outputs from upstream tasks as lowercase JSON literals:
         //   {{outputs.prev.vars.flag}} → true / false / null
         // These are not valid Python identifiers, causing NameError without the preamble fix.
         Script python = Script.builder()
             .id("python-pebble-literals-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .docker(dockerOptions)
-            .runner(runner)
+            .taskRunner(taskRunner)
             .script(
                 Property.ofValue(
                     "import json\n" +
@@ -374,7 +365,7 @@ class ScriptTest {
         Script python = Script.builder()
             .id("python-script-venv-" + UUID.randomUUID())
             .type(Script.class.getName())
-            .runner(RunnerType.PROCESS)
+            .taskRunner(Process.builder().type(Process.class.getName()).build())
             .pythonVersion(Property.ofValue("3.13"))
             .beforeCommands(
                 Property.ofValue(

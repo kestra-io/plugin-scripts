@@ -51,7 +51,7 @@ class ScriptTriggerEvaluateTest {
             .build();
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Executable evaluate = () -> trigger.evaluate(context.getKey(), context.getValue());
+        Executable evaluate = () -> trigger.evaluate(context.getKey(), context.getValue().context());
 
         assertThrows(IllegalArgumentException.class, evaluate);
     }
@@ -71,9 +71,9 @@ class ScriptTriggerEvaluateTest {
 
         var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
         KVStore kvStore = mock.getKey().getRunContext().namespaceKv(mock.getValue().getNamespace());
-        String key = ScriptTrigger.edgeStateKey(mock.getValue());
+        String key = ScriptTrigger.edgeStateKey(mock.getValue().context());
 
-        Optional<Execution> execution = trigger.evaluate(mock.getKey(), mock.getValue());
+        Optional<Execution> execution = trigger.evaluate(mock.getKey(), mock.getValue().context());
 
         assertThat(execution.isPresent(), is(false));
         assertThat(kvStore.getValue(key).isPresent(), is(false));
@@ -86,9 +86,9 @@ class ScriptTriggerEvaluateTest {
         ScriptTrigger trigger = trigger("script-infra-fail", "<?php exit(1);");
         var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
         KVStore kvStore = mock.getKey().getRunContext().namespaceKv(mock.getValue().getNamespace());
-        String key = ScriptTrigger.edgeStateKey(mock.getValue());
+        String key = ScriptTrigger.edgeStateKey(mock.getValue().context());
 
-        assertThrows(Exception.class, () -> trigger.evaluate(mock.getKey(), mock.getValue()));
+        assertThrows(Exception.class, () -> trigger.evaluate(mock.getKey(), mock.getValue().context()));
         assertThat(kvStore.getValue(key).isPresent(), is(false));
     }
 
@@ -106,8 +106,8 @@ class ScriptTriggerEvaluateTest {
             .build();
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> first = trigger.evaluate(context.getKey(), context.getValue());
-        Optional<Execution> second = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> first = trigger.evaluate(context.getKey(), context.getValue().context());
+        Optional<Execution> second = trigger.evaluate(context.getKey(), context.getValue().context());
 
         assertThat(first.isPresent(), is(true));
         assertThat(second.isPresent(), is(true));
@@ -120,7 +120,7 @@ class ScriptTriggerEvaluateTest {
         ScriptTrigger trigger = trigger("script-exit1", "<?php\nexit(1);\n");
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue().context());
 
         assertThat(execution.isPresent(), is(true));
 
@@ -137,7 +137,7 @@ class ScriptTriggerEvaluateTest {
         ScriptTrigger trigger = trigger("script-exit0", "<?php\necho \"ok\\n\";\n");
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> execution = trigger.evaluate(context.getKey(), context.getValue().context());
 
         assertThat(execution.isPresent(), is(false));
     }
@@ -149,12 +149,12 @@ class ScriptTriggerEvaluateTest {
         ScriptTrigger trigger = trigger("script-edge", "<?php\nexit(1);\n");
 
         var context = TestsUtils.mockTrigger(runContextFactory, trigger);
-        Optional<Execution> first = trigger.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> first = trigger.evaluate(context.getKey(), context.getValue().context());
         assertThat("first poll should fire", first.isPresent(), is(true));
 
         ScriptTrigger nextPoll = JacksonMapper.ofJson().readValue(JacksonMapper.ofJson().writeValueAsString(trigger), ScriptTrigger.class);
         context = TestsUtils.mockTrigger(runContextFactory, nextPoll);
-        Optional<Execution> second = nextPoll.evaluate(context.getKey(), context.getValue());
+        Optional<Execution> second = nextPoll.evaluate(context.getKey(), context.getValue().context());
         assertThat("edge mode should suppress the repeat", second.isPresent(), is(false));
     }
 

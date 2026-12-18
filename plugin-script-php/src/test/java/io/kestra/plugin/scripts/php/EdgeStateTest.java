@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
-import io.kestra.core.models.triggers.Trigger;
 import io.kestra.core.models.triggers.TriggerContext;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
@@ -51,7 +50,7 @@ class EdgeStateTest {
     }
 
     private static TriggerContext contextFor(String flowId, String triggerId, String namespace) {
-        return Trigger.builder()
+        return TriggerContext.builder()
             .triggerId(triggerId)
             .flowId(flowId)
             .tenantId(MAIN_TENANT)
@@ -65,7 +64,7 @@ class EdgeStateTest {
         ScriptTrigger original = scriptTrigger("script-edge-" + IdUtils.create());
         var mock = TestsUtils.mockTrigger(runContextFactory, original);
         RunContext runContext = mock.getKey().getRunContext();
-        TriggerContext context = mock.getValue();
+        TriggerContext context = mock.getValue().context();
 
         boolean[] polls = { false, true, true, true, false, false, true };
         boolean[] expected = { false, true, false, false, false, false, true };
@@ -81,7 +80,7 @@ class EdgeStateTest {
         CommandsTrigger original = commandsTrigger("commands-edge-" + IdUtils.create());
         var mock = TestsUtils.mockTrigger(runContextFactory, original);
         RunContext runContext = mock.getKey().getRunContext();
-        TriggerContext context = mock.getValue();
+        TriggerContext context = mock.getValue().context();
 
         boolean[] polls = { false, true, true, true, false, false, true };
         boolean[] expected = { false, true, false, false, false, false, true };
@@ -97,7 +96,7 @@ class EdgeStateTest {
         ScriptTrigger original = scriptTrigger("script-noedge-" + IdUtils.create());
         var mock = TestsUtils.mockTrigger(runContextFactory, original);
         RunContext runContext = mock.getKey().getRunContext();
-        TriggerContext context = mock.getValue();
+        TriggerContext context = mock.getValue().context();
 
         assertThat(original.shouldEmit(runContext, context, false, true), is(true));
         assertThat(original.shouldEmit(runContext, context, false, true), is(true));
@@ -115,7 +114,7 @@ class EdgeStateTest {
         CommandsTrigger original = commandsTrigger("commands-noedge-" + IdUtils.create());
         var mock = TestsUtils.mockTrigger(runContextFactory, original);
         RunContext runContext = mock.getKey().getRunContext();
-        TriggerContext context = mock.getValue();
+        TriggerContext context = mock.getValue().context();
 
         assertThat(original.shouldEmit(runContext, context, false, true), is(true));
         assertThat(original.shouldEmit(runContext, context, false, true), is(true));
@@ -190,19 +189,19 @@ class EdgeStateTest {
         ScriptTrigger trigger = scriptTrigger("script-nowrite-" + IdUtils.create());
         var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
         RunContext runContext = mock.getKey().getRunContext();
-        TriggerContext context = mock.getValue();
+        TriggerContext context = mock.getValue().context();
         KVStore kvStore = runContext.namespaceKv(context.getNamespace());
         String key = ScriptTrigger.edgeStateKey(context);
 
         trigger.shouldEmit(runContext, context, true, true);
-        int versionAfterFirstWrite = kvStore.get(key).orElseThrow().version();
+        int versionAfterFirstWrite = kvStore.get(key).orElseThrow().revision();
 
         trigger.shouldEmit(runContext, context, true, true);
         trigger.shouldEmit(runContext, context, true, true);
-        assertThat("repeating the same result should not rewrite the entry", kvStore.get(key).orElseThrow().version(), is(versionAfterFirstWrite));
+        assertThat("repeating the same result should not rewrite the entry", kvStore.get(key).orElseThrow().revision(), is(versionAfterFirstWrite));
 
         trigger.shouldEmit(runContext, context, true, false);
-        assertThat("an actual transition should still write", kvStore.get(key).orElseThrow().version(), is(versionAfterFirstWrite + 1));
+        assertThat("an actual transition should still write", kvStore.get(key).orElseThrow().revision(), is(versionAfterFirstWrite + 1));
     }
 
     @Test
@@ -210,18 +209,18 @@ class EdgeStateTest {
         CommandsTrigger trigger = commandsTrigger("commands-nowrite-" + IdUtils.create());
         var mock = TestsUtils.mockTrigger(runContextFactory, trigger);
         RunContext runContext = mock.getKey().getRunContext();
-        TriggerContext context = mock.getValue();
+        TriggerContext context = mock.getValue().context();
         KVStore kvStore = runContext.namespaceKv(context.getNamespace());
         String key = CommandsTrigger.edgeStateKey(context);
 
         trigger.shouldEmit(runContext, context, true, true);
-        int versionAfterFirstWrite = kvStore.get(key).orElseThrow().version();
+        int versionAfterFirstWrite = kvStore.get(key).orElseThrow().revision();
 
         trigger.shouldEmit(runContext, context, true, true);
         trigger.shouldEmit(runContext, context, true, true);
-        assertThat("repeating the same result should not rewrite the entry", kvStore.get(key).orElseThrow().version(), is(versionAfterFirstWrite));
+        assertThat("repeating the same result should not rewrite the entry", kvStore.get(key).orElseThrow().revision(), is(versionAfterFirstWrite));
 
         trigger.shouldEmit(runContext, context, true, false);
-        assertThat("an actual transition should still write", kvStore.get(key).orElseThrow().version(), is(versionAfterFirstWrite + 1));
+        assertThat("an actual transition should still write", kvStore.get(key).orElseThrow().revision(), is(versionAfterFirstWrite + 1));
     }
 }
