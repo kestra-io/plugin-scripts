@@ -48,6 +48,23 @@ public class PythonDependenciesResolver {
     static final int MAX_ARCHIVE_ENTRIES = 500_000;
     static final long MAX_ARCHIVE_EXTRACTED_BYTES = 16L * 1024 * 1024 * 1024;
 
+    // Worker variables uv needs to reach the network: these commands clear the environment first, so a proxy or CA would not reach uv.
+    static final List<String> UV_ENV_PASSTHROUGH = List.of(
+        "UV_NATIVE_TLS",
+        "UV_SYSTEM_CERTS",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "CURL_CA_BUNDLE",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy"
+    );
+
     /**
      * Resolves the user home directory in an OS-independent way.
      * <p>
@@ -67,6 +84,20 @@ public class PythonDependenciesResolver {
 
     private static Optional<String> firstNonBlank(final String value) {
         return Optional.ofNullable(value).filter(candidate -> !candidate.isBlank());
+    }
+
+    static void applyUvPassthroughEnvironment(final Map<String, String> env, final Map<String, String> source) {
+        for (var name : UV_ENV_PASSTHROUGH) {
+            firstNonBlank(source.get(name)).ifPresent(value -> env.put(name, value));
+        }
+    }
+
+    void applyUvPassthroughEnvironment(final Map<String, String> env) {
+        applyUvPassthroughEnvironment(env, workerEnvironment());
+    }
+
+    protected Map<String, String> workerEnvironment() {
+        return System.getenv();
     }
 
     /**
@@ -540,6 +571,7 @@ public class PythonDependenciesResolver {
                     env.put("PATH", PATH_ENV);
                     env.put("UV_INSTALL_DIR", workingDir.path().toString());
                     env.put("UV_NO_MODIFY_PATH", "true");
+                    applyUvPassthroughEnvironment(env);
                     return builder;
                 }
                 );
@@ -685,7 +717,7 @@ public class PythonDependenciesResolver {
         logger.debug("Verified 'uv' installer checksum for version '{}': expected='{}', actual='{}'", uvInstallerVersion, uvInstallerSha256, actualSha256);
     }
 
-    protected boolean installPython(String version) {
+    protected void installPython(String version) {
         logger.debug("Installing Python '{}' environment", version);
 
         // Only use managed Python installations; never use system Python installations
@@ -708,6 +740,7 @@ public class PythonDependenciesResolver {
                 env.put("PATH", PATH_ENV);
                 env.put("UV_PYTHON_INSTALL_DIR", localCacheDir.resolve("python").toString());
                 env.put("UV_CACHE_DIR", localCacheDir.resolve("uv").toString());
+                applyUvPassthroughEnvironment(env);
 
                 return builder;
             });
@@ -717,7 +750,7 @@ public class PythonDependenciesResolver {
             }
             throw new KestraRuntimeException("Failed to wait for 'uv python install' command. Error " + e.getMessage());
         }
-        return exec.isSuccess();
+        requireSuccess(exec, "uv python install");
     }
 
     protected Optional<String> findPython(final String version) {
@@ -748,6 +781,7 @@ public class PythonDependenciesResolver {
                     env.put("UV_PYTHON_PREFERENCE", "only-managed");
                 }
                 env.put("UV_CACHE_DIR", getUvCacheDir());
+                applyUvPassthroughEnvironment(env);
 
                 return builder;
             });
@@ -770,10 +804,6 @@ public class PythonDependenciesResolver {
 
     protected String getUvCacheDir() {
         return localCacheDir.resolve("uv").toString();
-    }
-
-    private void logStream(InputStream stream, boolean isStdErr) {
-        logStream(stream, isStdErr, null);
     }
 
     private void logStream(InputStream stream, boolean isStdErr, Consumer<String> listener) {
