@@ -205,11 +205,11 @@ public abstract class AbstractBash extends Task implements OutputFilesInterface 
             additionalVars
         );
 
-        PluginUtilsService.createInputFiles(
+        // Raw: finalInputFiles already renders names and contents, rendering again would evaluate expressions held by their values
+        PluginUtilsService.createInputFilesRaw(
             runContext,
             workingDirectory,
-            this.finalInputFiles(runContext, additionalVars),
-            additionalVars
+            this.finalInputFiles(runContext, additionalVars)
         );
 
         List<String> allOutputDirs = new ArrayList<>();
@@ -251,7 +251,7 @@ public abstract class AbstractBash extends Task implements OutputFilesInterface 
         // upload regular output files
         outputFilePaths.forEach(throwBiConsumer((key, filePath) ->
         {
-            File file = new File(runContext.render(filePath, additionalVars));
+            var file = new File(filePath);
             if (file.exists() && file.isFile()) {
                 uploaded.put(key, runContext.storage().putFile(file));
             } else {
@@ -262,7 +262,7 @@ public abstract class AbstractBash extends Task implements OutputFilesInterface 
         // upload files from deprecated output directories
         outputDirPaths.forEach(throwBiConsumer((key, dirPath) ->
         {
-            File dir = new File(runContext.render(dirPath, additionalVars));
+            var dir = new File(dirPath);
             if (dir.exists() && dir.isDirectory()) {
                 try (Stream<Path> walk = Files.walk(dir.toPath())) {
                     walk

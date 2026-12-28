@@ -30,6 +30,7 @@ import io.kestra.core.utils.TestsUtils;
 import jakarta.inject.Inject;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -176,6 +177,38 @@ abstract class AbstractBashTest {
 
         assertThat(run.getExitCode(), is(0));
         assertThat(run.getVars().get("extract"), is("testbash"));
+    }
+
+    @Test
+    void inputFilesAreRenderedOnlyOnce() throws Exception {
+        Bash bash = configure(
+            Bash.builder()
+                .commands(new String[] { "cat data.txt > {{ outputFiles.out }}" })
+                .inputFiles(Map.of("data.txt", "{{ inputs.greeting }} {{ inputs.data }}"))
+                .outputFiles(Property.ofValue(List.of("out")))
+        ).build();
+
+        RunContext runContext = TestsUtils.mockRunContext(runContextFactory, bash, ImmutableMap.of("greeting", "hello", "data", "{{ 7 * 7 }}"));
+        ScriptOutput run = bash.run(runContext);
+
+        try (InputStream content = storageInterface.get(TenantService.MAIN_TENANT, null, run.getOutputFiles().get("out"))) {
+            assertThat(new String(content.readAllBytes(), StandardCharsets.UTF_8), is("hello {{ 7 * 7 }}"));
+        }
+    }
+
+    @Test
+    void outputNamesAreRenderedOnlyOnce() {
+        Property<List<String>> names = Property.ofExpression("{{ [inputs.name] }}");
+        Bash withFile = configure(Bash.builder().commands(new String[] { "for f in out*; do echo 1 > \"$f\"; done" }).outputFiles(names)).build();
+        Bash withDir = configure(Bash.builder().commands(new String[] { "for d in out*; do echo 1 > \"$d/a.txt\"; done" }).outputDirs(names)).build();
+
+        for (Bash bash : List.of(withFile, withDir)) {
+            RunContext runContext = TestsUtils.mockRunContext(runContextFactory, bash, ImmutableMap.of("name", "out{{ 7 * 7 }}"));
+
+            // The storage refuses braces in a name, its error shows that the name was kept as text
+            IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () -> bash.run(runContext));
+            assertThat(exception.getMessage(), containsString("out{{ 7 * 7 }}"));
+        }
     }
 
     @Test
