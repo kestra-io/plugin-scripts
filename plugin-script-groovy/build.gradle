@@ -15,7 +15,7 @@ jar {
 dependencies {
     implementation project(':plugin-script')
 
-    testImplementation group: 'org.apache.groovy', name: 'groovy', version: '6.0.1'
+    testImplementation group: 'org.apache.groovy', name: 'groovy', version: '6.0.2'
     testImplementation project(path: ':plugin-script', configuration: 'testOutput')
     testImplementation group: 'com.github.docker-java', name: 'docker-java-api', version: '3.7.1'
 }
