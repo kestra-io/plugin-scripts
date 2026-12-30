@@ -48,8 +48,8 @@ public class PythonDependenciesResolver {
     static final int MAX_ARCHIVE_ENTRIES = 500_000;
     static final long MAX_ARCHIVE_EXTRACTED_BYTES = 16L * 1024 * 1024 * 1024;
 
-    // Worker variables uv needs to reach the network: these commands clear the environment first, so a proxy or CA would not reach uv.
-    static final List<String> UV_ENV_PASSTHROUGH = List.of(
+    // Worker proxy and CA variables for uv and its installer: these commands clear the environment first.
+    private static final List<String> UV_ENV_PASSTHROUGH = List.of(
         "UV_NATIVE_TLS",
         "UV_SYSTEM_CERTS",
         "SSL_CERT_FILE",
