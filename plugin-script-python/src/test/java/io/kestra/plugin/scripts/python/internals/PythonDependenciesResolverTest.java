@@ -119,7 +119,7 @@ class PythonDependenciesResolverTest {
     void shouldFailFastWhenAutoInstallDisabledAndUvNotFound() throws Exception {
         RunContext runContext = buildRunContext();
 
-        PythonDependenciesResolver resolver = new PythonDependenciesResolver(
+        var resolver = new PythonDependenciesResolver(
             runContext.logger(),
             runContext.workingDir(),
             runContext.workingDir().path().getParent(),
@@ -160,7 +160,7 @@ class PythonDependenciesResolverTest {
     void shouldHardFailThroughGetPythonLibsWhenAutoInstallDisabledAndUvNotFound() throws Exception {
         RunContext runContext = buildRunContext();
 
-        PythonDependenciesResolver resolver = new PythonDependenciesResolver(
+        var resolver = new PythonDependenciesResolver(
             runContext.logger(),
             runContext.workingDir(),
             runContext.workingDir().path().getParent(),
@@ -292,7 +292,7 @@ class PythonDependenciesResolverTest {
 
     @Test
     void shouldPassUvProxyAndTlsSettingsThroughTheClearedEnvironment() {
-        Map<String, String> env = new HashMap<>();
+        var env = new HashMap<String, String>();
         env.put("HOME", "/root");
 
         PythonDependenciesResolver.applyUvPassthroughEnvironment(
@@ -318,7 +318,7 @@ class PythonDependenciesResolverTest {
 
     @Test
     void shouldIgnoreBlankPassthroughValues() {
-        Map<String, String> env = new HashMap<>();
+        var env = new HashMap<String, String>();
 
         PythonDependenciesResolver.applyUvPassthroughEnvironment(
             env,
@@ -332,8 +332,7 @@ class PythonDependenciesResolverTest {
     @Test
     @Timeout(60)
     void shouldPassTheWorkerEnvironmentToUvAndReportTheInstallFailure() throws Exception {
-        // A failing fake 'uv' proves what the map-level tests cannot: the worker environment reaches the uv
-        // process, and an install failure surfaces the output uv wrote.
+        // Fake uv records the environment it got and fails like a TLS error.
         var runContext = buildRunContext();
         var fakeUv = runContext.workingDir().resolve(Path.of("fake-uv"));
         var seenEnvironment = runContext.workingDir().resolve(Path.of("fake-uv-environment.txt"));
@@ -351,7 +350,7 @@ class PythonDependenciesResolverTest {
         );
         assertThat(fakeUv.toFile().setExecutable(true), is(true));
 
-        PythonDependenciesResolver resolver = new PythonDependenciesResolver(
+        var resolver = new PythonDependenciesResolver(
             runContext.logger(),
             runContext.workingDir(),
             runContext.workingDir().path().getParent(),
@@ -394,7 +393,7 @@ class PythonDependenciesResolverTest {
         // The installer runs as its own process with a cleared environment, so it needs the proxy too.
         var runContext = buildRunContext();
         var seenEnvironment = runContext.workingDir().resolve(Path.of("installer-environment.txt"));
-        byte[] installer = ("""
+        var installer = ("""
             #!/bin/sh
             printf '%%s' "$HTTPS_PROXY" > "%s"
             mkdir -p "$UV_INSTALL_DIR"
@@ -402,7 +401,7 @@ class PythonDependenciesResolverTest {
             chmod +x "$UV_INSTALL_DIR/uv"
             """).formatted(seenEnvironment).getBytes(StandardCharsets.UTF_8);
 
-        PythonDependenciesResolver resolver = new PythonDependenciesResolver(
+        var resolver = new PythonDependenciesResolver(
             runContext.logger(),
             runContext.workingDir(),
             runContext.workingDir().path().getParent(),

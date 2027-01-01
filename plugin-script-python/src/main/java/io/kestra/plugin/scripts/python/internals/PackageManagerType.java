@@ -16,7 +16,10 @@ public enum PackageManagerType {
             return resolver.findPython(version).orElseGet(() -> {
                 resolver.installPython(version);
                 return resolver.findPython(version).orElseThrow(
-                    () -> new KestraRuntimeException("Could not find or install Python '%s' path".formatted(version))
+                    () -> new KestraRuntimeException(
+                        "uv installed Python '%s' but 'uv python find' could not locate it. Check the uv cache and install directories on the worker."
+                            .formatted(version)
+                    )
                 );
             });
         }

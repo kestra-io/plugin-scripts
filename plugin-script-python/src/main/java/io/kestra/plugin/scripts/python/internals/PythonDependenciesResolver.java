@@ -92,10 +92,6 @@ public class PythonDependenciesResolver {
         }
     }
 
-    void applyUvPassthroughEnvironment(final Map<String, String> env) {
-        applyUvPassthroughEnvironment(env, workerEnvironment());
-    }
-
     protected Map<String, String> workerEnvironment() {
         return System.getenv();
     }
@@ -571,7 +567,7 @@ public class PythonDependenciesResolver {
                     env.put("PATH", PATH_ENV);
                     env.put("UV_INSTALL_DIR", workingDir.path().toString());
                     env.put("UV_NO_MODIFY_PATH", "true");
-                    applyUvPassthroughEnvironment(env);
+                    applyUvPassthroughEnvironment(env, workerEnvironment());
                     return builder;
                 }
                 );
@@ -740,7 +736,7 @@ public class PythonDependenciesResolver {
                 env.put("PATH", PATH_ENV);
                 env.put("UV_PYTHON_INSTALL_DIR", localCacheDir.resolve("python").toString());
                 env.put("UV_CACHE_DIR", localCacheDir.resolve("uv").toString());
-                applyUvPassthroughEnvironment(env);
+                applyUvPassthroughEnvironment(env, workerEnvironment());
 
                 return builder;
             });
@@ -781,7 +777,7 @@ public class PythonDependenciesResolver {
                     env.put("UV_PYTHON_PREFERENCE", "only-managed");
                 }
                 env.put("UV_CACHE_DIR", getUvCacheDir());
-                applyUvPassthroughEnvironment(env);
+                applyUvPassthroughEnvironment(env, workerEnvironment());
 
                 return builder;
             });
