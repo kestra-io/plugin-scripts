@@ -5,7 +5,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Optional;
 import java.util.regex.Pattern;
 
 import io.kestra.core.exceptions.KestraRuntimeException;
@@ -14,12 +13,15 @@ public enum PackageManagerType {
     UV("uv") {
         @Override
         public String getPythonPath(PythonDependenciesResolver resolver, String version) {
-            Optional<String> pythonPath = resolver.findPython(version);
-            if (pythonPath.isEmpty()) {
+            return resolver.findPython(version).orElseGet(() -> {
                 resolver.installPython(version);
-                pythonPath = resolver.findPython(version);
-            }
-            return pythonPath.orElseThrow(() -> new KestraRuntimeException("Could not find or install Python '" + version + "' path"));
+                return resolver.findPython(version).orElseThrow(
+                    () -> new KestraRuntimeException(
+                        "uv installed Python '%s' but 'uv python find' could not locate it. Check the uv cache and install directories on the worker."
+                            .formatted(version)
+                    )
+                );
+            });
         }
 
         @Override
